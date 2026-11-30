@@ -2085,131 +2085,182 @@ function MenuManagement({ menu, setMenu, notify }) {
         </section>
 
         {editing && (
-          <aside className="panel edit-panel">
-            <div className="panel-head">
-              <h2>{editing.id ? "Edit product" : "Add product"}</h2>
+          <div
+            className="modal-backdrop"
+            role="presentation"
+            onClick={() => {
+              if (!saving && !uploadingImage) {
+                setEditing(null);
+              }
+            }}
+          >
+            <section
+              className="panel menu-edit-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-label={editing.id ? "Edit product" : "Add product"}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="panel-head">
+                <h2>{editing.id ? "Edit product" : "Add product"}</h2>
 
-              <button className="icon-btn" onClick={() => setEditing(null)}>
-                <Icon name="close" />
-              </button>
-            </div>
+                <button
+                  className="icon-btn"
+                  onClick={() => setEditing(null)}
+                  disabled={saving || uploadingImage}
+                >
+                  <Icon name="close" />
+                </button>
+              </div>
 
-            <div className="edit-photo">
-              {editing.photo ||
-              editing.image ||
-              /bibimbap|spam|egg|musubi|bulgogi/i.test(editing.name || "") ? (
-                <img src={photoFor(editing)} alt="Product preview" />
-              ) : (
-                <div className="edit-photo-placeholder">
-                  <span>📷</span>
-                  <small>No photo selected</small>
+              <div className="edit-photo">
+                {editing.photo ||
+                editing.image ||
+                /bibimbap|spam|egg|musubi|bulgogi/i.test(editing.name || "") ? (
+                  <img
+                    src={photoFor(editing)}
+                    alt="Product preview"
+                    className="edit-photo-preview"
+                  />
+                ) : (
+                  <div className="edit-photo-placeholder">
+                    <svg
+                      viewBox="0 0 24 24"
+                      width="30"
+                      height="30"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M14.5 4h-5L7.8 6H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-2.8L14.5 4Z" />
+                      <circle cx="12" cy="13" r="3.2" />
+                    </svg>
+                    <span>No photo selected</span>
+                  </div>
+                )}
+
+                <div className="photo-upload-copy">
+                  <b>
+                    {uploadingImage
+                      ? "Uploading photo..."
+                      : editing.photo
+                        ? "Product photo selected"
+                        : "Add product photo"}
+                  </b>
+
+                  <small>JPG, PNG or WEBP · Maximum 5 MB</small>
+
+                  <label className="upload-photo-btn">
+                    <svg
+                      viewBox="0 0 24 24"
+                      width="17"
+                      height="17"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.7"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <rect x="3" y="3" width="18" height="18" rx="3" />
+                      <circle cx="8.5" cy="8.5" r="1.5" />
+                      <path d="m21 15-5-5L5 21" />
+                    </svg>
+
+                    <span>
+                      {uploadingImage ? "Uploading..." : "Choose product photo"}
+                    </span>
+
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={handleImageChange}
+                      disabled={uploadingImage || saving}
+                    />
+                  </label>
+
+                  {uploadingImage && (
+                    <small>Uploading image to Cloudinary...</small>
+                  )}
                 </div>
-              )}
+              </div>
 
-              <div className="photo-upload-copy">
-                <b>
-                  {uploadingImage
-                    ? "Uploading photo..."
-                    : editing.photo
-                      ? "Product photo selected"
-                      : "Add product photo"}
-                </b>
+              <label>
+                Product name
+                <input
+                  value={editing.name}
+                  onChange={(e) =>
+                    setEditing({ ...editing, name: e.target.value })
+                  }
+                  placeholder="Enter product name"
+                />
+              </label>
 
-                <small>JPG, PNG or WEBP · Maximum 5 MB</small>
+              <label>
+                Category
+                <Dropdown
+                  value={editing.category}
+                  options={categoryNames}
+                  onChange={(value) =>
+                    setEditing({ ...editing, category: value })
+                  }
+                />
+              </label>
 
-                <label className="upload-photo-btn">
-                  <Icon name="upload" size={16} />
-                  <span>
-                    {uploadingImage ? "Uploading..." : "Choose product photo"}
-                  </span>
-
+              <div className="form-pair">
+                <label>
+                  Price (PHP)
                   <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp"
-                    onChange={handleImageChange}
-                    disabled={uploadingImage || saving}
+                    className="price-input"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="₱0.00"
+                    value={editing.price}
+                    onChange={(e) =>
+                      setEditing({ ...editing, price: e.target.value })
+                    }
                   />
                 </label>
 
-                {uploadingImage && (
-                  <small>Uploading image to Cloudinary...</small>
-                )}
+                <label>
+                  Status
+                  <Dropdown
+                    value={editing.status}
+                    options={["Active", "Inactive"]}
+                    onChange={(value) =>
+                      setEditing({ ...editing, status: value })
+                    }
+                  />
+                </label>
               </div>
-            </div>
 
-            <label>
-              Product name
-              <input
-                value={editing.name}
-                onChange={(e) =>
-                  setEditing({ ...editing, name: e.target.value })
-                }
-                placeholder="Enter product name"
-              />
-            </label>
+              <div className="edit-actions">
+                <button
+                  className="secondary-btn"
+                  onClick={() => setEditing(null)}
+                  disabled={saving || uploadingImage}
+                >
+                  Cancel
+                </button>
 
-            <label>
-              Category
-              <Dropdown
-                value={editing.category}
-                options={categoryNames}
-                onChange={(value) =>
-                  setEditing({ ...editing, category: value })
-                }
-              />
-            </label>
-
-            <div className="form-pair">
-              <label>
-                Price (PHP)
-                <input
-                  className="price-input"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={editing.price}
-                  onChange={(e) =>
-                    setEditing({ ...editing, price: e.target.value })
-                  }
-                />
-              </label>
-
-              <label>
-                Status
-                <Dropdown
-                  value={editing.status}
-                  options={["Active", "Inactive"]}
-                  onChange={(value) =>
-                    setEditing({ ...editing, status: value })
-                  }
-                />
-              </label>
-            </div>
-
-            <div className="edit-actions">
-              <button
-                className="secondary-btn"
-                onClick={() => setEditing(null)}
-                disabled={saving}
-              >
-                Cancel
-              </button>
-
-              <button
-                className="primary-btn"
-                onClick={save}
-                disabled={saving || uploadingImage}
-              >
-                {uploadingImage
-                  ? "Uploading photo..."
-                  : saving
-                    ? "Saving..."
-                    : editing.id
-                      ? "Save changes"
+                <button
+                  className="primary-btn"
+                  onClick={save}
+                  disabled={saving || uploadingImage}
+                >
+                  {uploadingImage
+                    ? "Uploading photo..."
+                    : saving
+                      ? "Saving..."
                       : "Add product"}
-              </button>
-            </div>
-          </aside>
+                </button>
+              </div>
+            </section>
+          </div>
         )}
 
         {viewing && (
