@@ -460,7 +460,7 @@ function Auth({ onAuth, notify }) {
     <main className="auth">
       <section className="auth-art" aria-hidden="true">
         <div className="band">
-          <img className="logo" src="/img/logo.jpg" alt="" />
+          <img className="logo" src="/img/LOGO.png" alt="" />
         </div>
         <img className="plate p1" src="/img/bibimbap.jpg" alt="" />
         <img className="plate p2" src="/img/bulgogi.jpg" alt="" />
@@ -4578,7 +4578,7 @@ function Shell({ user, onLogout, notify }) {
         className={`sidebar ${sidebarExpanded ? "expanded" : "collapsed"}`}
       >
         <div className="brand">
-          <img src="/img/logo.jpg" alt="Pojangmacha" />
+          <img src="/img/LOGO.png" alt="Pojangmacha" />
           <div>
             <b>POJANGMACHA</b>
           </div>
@@ -4825,7 +4825,7 @@ export default function App() {
     <>
       {!ready ? (
         <div className="boot">
-          <img src="/img/logo.jpg" alt="" />
+          <img src="/img/LOGO.png" alt="" />
         </div>
       ) : user ? (
         <Shell user={user} onLogout={logout} notify={notify} />
