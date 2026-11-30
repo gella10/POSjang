@@ -294,7 +294,7 @@ function PasswordField({
 // The authentication screen supports login, forgot password, and password reset.
 function Auth({ onAuth, notify }) {
   const [resetToken] = useState(
-    () => new URLSearchParams(window.location.search).get("resetToken") || ""
+    () => new URLSearchParams(window.location.search).get("resetToken") || "",
   );
 
   const [mode, setMode] = useState(() => {
@@ -312,8 +312,7 @@ function Auth({ onAuth, notify }) {
   const [busy, setBusy] = useState(false);
   const passwordRef = React.useRef(null);
 
-  const set = (k) => (e) =>
-    setF((old) => ({ ...old, [k]: e.target.value }));
+  const set = (k) => (e) => setF((old) => ({ ...old, [k]: e.target.value }));
 
   const forgot = mode === "forgot";
   const resetting = mode === "reset";
@@ -357,7 +356,7 @@ function Auth({ onAuth, notify }) {
         window.history.replaceState(
           {},
           document.title,
-          window.location.pathname
+          window.location.pathname,
         );
 
         setF({
@@ -391,7 +390,7 @@ function Auth({ onAuth, notify }) {
 
         notify(
           "If that email is registered, a password reset link has been sent.",
-          "ok"
+          "ok",
         );
 
         setMode("login");
@@ -441,11 +440,7 @@ function Auth({ onAuth, notify }) {
 
   const backToLogin = () => {
     if (resetting) {
-      window.history.replaceState(
-        {},
-        document.title,
-        window.location.pathname
-      );
+      window.history.replaceState({}, document.title, window.location.pathname);
     }
 
     setMode("login");
@@ -565,11 +560,7 @@ function Auth({ onAuth, notify }) {
 
           <p className="swap">
             {(forgot || resetting) && (
-              <button
-                type="button"
-                className="link"
-                onClick={backToLogin}
-              >
+              <button type="button" className="link" onClick={backToLogin}>
                 Back to login
               </button>
             )}
@@ -2104,7 +2095,16 @@ function MenuManagement({ menu, setMenu, notify }) {
             </div>
 
             <div className="edit-photo">
-              <img src={photoFor(editing)} alt="Product preview" />
+              {editing.photo ||
+              editing.image ||
+              /bibimbap|spam|egg|musubi|bulgogi/i.test(editing.name || "") ? (
+                <img src={photoFor(editing)} alt="Product preview" />
+              ) : (
+                <div className="edit-photo-placeholder">
+                  <span>📷</span>
+                  <small>No photo selected</small>
+                </div>
+              )}
 
               <div className="photo-upload-copy">
                 <b>
@@ -2204,7 +2204,9 @@ function MenuManagement({ menu, setMenu, notify }) {
                   ? "Uploading photo..."
                   : saving
                     ? "Saving..."
-                    : "Save changes"}
+                    : editing.id
+                      ? "Save changes"
+                      : "Add product"}
               </button>
             </div>
           </aside>
@@ -2300,12 +2302,13 @@ function Inventory({ stock, setStock, notify }) {
 
   const emptyForm = {
     name: "",
-    category: "Other",
+    category: "",
     unit: "pcs",
     reorderLevel: 0,
   };
 
   const [form, setForm] = useState(emptyForm);
+  const [inventoryCategories, setInventoryCategories] = useState([]);
 
   const [adjust, setAdjust] = useState({
     mode: "Stock in",
@@ -2335,6 +2338,44 @@ function Inventory({ stock, setStock, notify }) {
 
   useEffect(() => {
     loadInventory();
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+
+    const loadCategories = async () => {
+      try {
+        const data = await api("/menu/categories");
+
+        if (!mounted) return;
+
+        const names = data
+          .filter(
+            (category) =>
+              !category.name
+                .toLowerCase()
+                .startsWith("automated test category "),
+          )
+          .map((category) => category.name);
+
+        setInventoryCategories(names);
+
+        setForm((current) => ({
+          ...current,
+          category: names.includes(current.category)
+            ? current.category
+            : names[0] || "",
+        }));
+      } catch (error) {
+        notify(`Unable to load categories: ${error.message}`, "error");
+      }
+    };
+
+    loadCategories();
+
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   const stateOf = (item) =>
@@ -2659,7 +2700,7 @@ function Inventory({ stock, setStock, notify }) {
                   Category
                   <Dropdown
                     value={form.category}
-                    options={["Noodles", "Toppings", "K-Food", "Drinks"]}
+                    options={inventoryCategories}
                     onChange={(value) => setForm({ ...form, category: value })}
                     placeholder="Select category"
                   />
@@ -4589,9 +4630,9 @@ function Shell({ user, onLogout, notify }) {
               key={n.id}
               className={page === n.id ? "active" : ""}
               onClick={() => {
-              setPage(n.id);
-              setSidebarExpanded(false);
-            }}
+                setPage(n.id);
+                setSidebarExpanded(false);
+              }}
             >
               <Icon name={n.icon} />
               <span>{n.label}</span>

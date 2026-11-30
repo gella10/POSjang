@@ -7130,14 +7130,7 @@ body,
     font-size: 7px;
   }
 
-  .workspace-nav button:nth-child(3) span {
-    font-size: 0;
-  }
 
-  .workspace-nav button:nth-child(3) span::after {
-    content: "Menu";
-    font-size: 8px;
-  }
 
   .profile-trigger {
     padding-right: 7px;
@@ -9238,4 +9231,34 @@ body,
   .staff-list-panel .empty-state {
     padding: 36px 12px;
   }
+}
+
+/* Product editor: keep dropdown options inside the scrollable layout */
+.edit-panel .custom-select:has(.select-options) {
+  height: auto !important;
+  min-height: 44px !important;
+  flex: 0 0 auto !important;
+  overflow: visible !important;
+}
+
+.edit-panel .custom-select .select-options {
+  position: static !important;
+  display: block !important;
+  width: 100% !important;
+  max-height: 200px !important;
+  margin-top: 7px !important;
+  overflow-y: auto !important;
+  box-sizing: border-box !important;
+  background: #fdfbf7 !important;
+  border: 1px solid #e8e2d9 !important;
+  border-radius: 12px !important;
+  box-shadow: 0 4px 12px rgba(66, 43, 29, .10) !important;
+}
+
+.edit-panel .select-options button {
+  display: block !important;
+  width: 100% !important;
+  min-height: 40px !important;
+  text-align: left !important;
+  color: #44372e !important;
 }
