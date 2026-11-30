@@ -11,7 +11,7 @@ export const dailyReport = asyncHandler(async (req, res) => {
     `SELECT COUNT(*)::int AS order_count,
        COALESCE(SUM(o.total), 0) AS total_sales,
        COALESCE(SUM(o.total) FILTER (WHERE p.method = 'CASH'), 0) AS cash_sales,
-       COALESCE(SUM(o.total) FILTER (WHERE p.method = 'INSTAPAY'), 0) AS instapay_sales
+       COALESCE(SUM(o.total) FILTER (WHERE p.method = 'GCASH'), 0) AS gcash_sales
      FROM orders o
      LEFT JOIN payments p ON p.order_id = o.id
      WHERE o.status = 'COMPLETED'

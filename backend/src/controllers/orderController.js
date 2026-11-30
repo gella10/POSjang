@@ -1,20 +1,28 @@
-
 import { z } from "zod";
 import pool from "../config/db.js";
 import {
   makeOrderNumber,
   asyncHandler,
-  getDayRange
+  getDayRange,
 } from "../utils/helpers.js";
 
 const orderSchema = z.object({
-  items: z.array(
-    z.object({
-      menuItemId: z.number().int().positive(),
-      quantity: z.number().int().positive().max(99)
-    })
-  ).min(1),
-  paymentMethod: z.enum(["CASH", "INSTAPAY"])
+  items: z
+    .array(
+      z.object({
+        menuItemId: z.number().int().positive(),
+        quantity: z.number().int().positive().max(99),
+      }),
+    )
+    .min(1),
+
+  paymentMethod: z.enum(["CASH", "GCASH"]),
+
+  orderType: z.enum(["DINE_IN", "TAKE_OUT"]).default("TAKE_OUT"),
+
+  tableNumber: z.string().trim().max(30).optional().default(""),
+
+  orderNotes: z.string().trim().max(500).optional().default(""),
 });
 
 export const createOrder = asyncHandler(async (req, res) => {
@@ -22,7 +30,7 @@ export const createOrder = asyncHandler(async (req, res) => {
 
   if (!parsed.success) {
     return res.status(400).json({
-      message: "Provide at least one valid menu item and a payment method."
+      message: "Provide at least one valid menu item and a payment method.",
     });
   }
 
@@ -39,10 +47,7 @@ export const createOrder = asyncHandler(async (req, res) => {
     for (const item of parsed.data.items) {
       const currentQuantity = quantities.get(item.menuItemId) || 0;
 
-      quantities.set(
-        item.menuItemId,
-        currentQuantity + item.quantity
-      );
+      quantities.set(item.menuItemId, currentQuantity + item.quantity);
     }
 
     const menuItemIds = [...quantities.keys()];
@@ -54,19 +59,19 @@ export const createOrder = asyncHandler(async (req, res) => {
        WHERE id = ANY($1::bigint[])
          AND is_available = TRUE
        FOR SHARE`,
-      [menuItemIds]
+      [menuItemIds],
     );
 
     if (products.length !== menuItemIds.length) {
       const error = new Error(
-        "One or more selected menu items are unavailable or no longer exist."
+        "One or more selected menu items are unavailable or no longer exist.",
       );
       error.status = 400;
       throw error;
     }
 
     const productsById = new Map(
-      products.map((product) => [String(product.id), product])
+      products.map((product) => [String(product.id), product]),
     );
 
     const lines = menuItemIds.map((id) => {
@@ -79,12 +84,12 @@ export const createOrder = asyncHandler(async (req, res) => {
         name: product.name,
         unitPrice,
         quantity,
-        lineTotal: Number((unitPrice * quantity).toFixed(2))
+        lineTotal: Number((unitPrice * quantity).toFixed(2)),
       };
     });
 
     const total = Number(
-      lines.reduce((sum, line) => sum + line.lineTotal, 0).toFixed(2)
+      lines.reduce((sum, line) => sum + line.lineTotal, 0).toFixed(2),
     );
 
     // Get the ingredient requirements for the selected menu items.
@@ -96,7 +101,7 @@ export const createOrder = asyncHandler(async (req, res) => {
        FROM menu_item_ingredients
        WHERE menu_item_id = ANY($1::bigint[])
        ORDER BY inventory_item_id`,
-      [menuItemIds]
+      [menuItemIds],
     );
 
     // Calculate the total ingredient quantity needed.
@@ -106,22 +111,22 @@ export const createOrder = asyncHandler(async (req, res) => {
       const inventoryId = String(recipe.inventory_item_id);
 
       const requiredPerMenuItem = Math.round(
-        Number(recipe.quantity_required) * 1000
+        Number(recipe.quantity_required) * 1000,
       );
 
       const menuQuantity = quantities.get(Number(recipe.menu_item_id));
 
-      const totalRequired =
-        requiredPerMenuItem * menuQuantity;
+      const totalRequired = requiredPerMenuItem * menuQuantity;
 
       ingredientRequirements.set(
         inventoryId,
-        (ingredientRequirements.get(inventoryId) || 0) + totalRequired
+        (ingredientRequirements.get(inventoryId) || 0) + totalRequired,
       );
     }
 
-    const inventoryIds = [...ingredientRequirements.keys()]
-      .sort((a, b) => Number(a) - Number(b));
+    const inventoryIds = [...ingredientRequirements.keys()].sort(
+      (a, b) => Number(a) - Number(b),
+    );
 
     // Lock inventory rows in a consistent order to reduce deadlocks.
     let inventoryById = new Map();
@@ -133,11 +138,11 @@ export const createOrder = asyncHandler(async (req, res) => {
          WHERE id = ANY($1::bigint[])
          ORDER BY id
          FOR UPDATE`,
-        [inventoryIds]
+        [inventoryIds],
       );
 
       inventoryById = new Map(
-        inventoryRows.map((item) => [String(item.id), item])
+        inventoryRows.map((item) => [String(item.id), item]),
       );
 
       // Check ingredient availability before creating the order.
@@ -146,23 +151,20 @@ export const createOrder = asyncHandler(async (req, res) => {
 
         if (!inventoryItem || !inventoryItem.is_active) {
           const error = new Error(
-            "A required recipe ingredient is unavailable."
+            "A required recipe ingredient is unavailable.",
           );
           error.status = 400;
           throw error;
         }
 
-        const requiredQuantity =
-          ingredientRequirements.get(inventoryId) / 1000;
+        const requiredQuantity = ingredientRequirements.get(inventoryId) / 1000;
 
-        const availableQuantity = Number(
-          inventoryItem.stock_quantity
-        );
+        const availableQuantity = Number(inventoryItem.stock_quantity);
 
         if (availableQuantity < requiredQuantity) {
           const error = new Error(
             `Insufficient stock for ${inventoryItem.name}. ` +
-            `Required: ${requiredQuantity}, available: ${availableQuantity}.`
+              `Required: ${requiredQuantity}, available: ${availableQuantity}.`,
           );
           error.status = 400;
           throw error;
@@ -173,12 +175,34 @@ export const createOrder = asyncHandler(async (req, res) => {
     // Create the order.
     const orderNumber = makeOrderNumber();
 
+    const orderType = parsed.data.orderType;
+
+    const tableNumber =
+      orderType === "DINE_IN" ? parsed.data.tableNumber || null : null;
+
+    const orderNotes = parsed.data.orderNotes || null;
+
     const { rows: orderRows } = await client.query(
       `INSERT INTO orders
-         (order_number, total, staff_id)
-       VALUES ($1, $2, $3)
-       RETURNING id, order_number, total, status, created_at`,
-      [orderNumber, total, req.user.id]
+     (
+       order_number,
+       total,
+       staff_id,
+       order_type,
+       table_number,
+       order_notes
+     )
+   VALUES ($1, $2, $3, $4, $5, $6)
+   RETURNING
+     id,
+     order_number,
+     total,
+     status,
+     order_type,
+     table_number,
+     order_notes,
+     created_at`,
+      [orderNumber, total, req.user.id, orderType, tableNumber, orderNotes],
     );
 
     const order = orderRows[0];
@@ -202,15 +226,14 @@ export const createOrder = asyncHandler(async (req, res) => {
           line.name,
           line.unitPrice,
           line.quantity,
-          line.lineTotal
-        ]
+          line.lineTotal,
+        ],
       );
     }
 
     // Deduct ingredients and record SALE inventory transactions.
     for (const inventoryId of inventoryIds) {
-      const requiredQuantity =
-        ingredientRequirements.get(inventoryId) / 1000;
+      const requiredQuantity = ingredientRequirements.get(inventoryId) / 1000;
 
       const inventoryItem = inventoryById.get(inventoryId);
 
@@ -223,12 +246,12 @@ export const createOrder = asyncHandler(async (req, res) => {
            AND is_active = TRUE
            AND stock_quantity >= $1
          RETURNING id`,
-        [requiredQuantity, inventoryId]
+        [requiredQuantity, inventoryId],
       );
 
       if (updatedRows.length !== 1) {
         const error = new Error(
-          `Insufficient stock for ${inventoryItem.name}.`
+          `Insufficient stock for ${inventoryItem.name}.`,
         );
         error.status = 400;
         throw error;
@@ -250,8 +273,8 @@ export const createOrder = asyncHandler(async (req, res) => {
           -requiredQuantity,
           order.id,
           `Ingredient deduction for order ${order.order_number}`,
-          req.user.id
-        ]
+          req.user.id,
+        ],
       );
     }
 
@@ -259,7 +282,7 @@ export const createOrder = asyncHandler(async (req, res) => {
     await client.query(
       `INSERT INTO payments (order_id, method, amount)
        VALUES ($1, $2, $3)`,
-      [order.id, parsed.data.paymentMethod, total]
+      [order.id, parsed.data.paymentMethod, total],
     );
 
     await client.query("COMMIT");
@@ -270,8 +293,8 @@ export const createOrder = asyncHandler(async (req, res) => {
       items: lines,
       payment: {
         method: parsed.data.paymentMethod,
-        amount: total
-      }
+        amount: total,
+      },
     });
   } catch (error) {
     if (transactionStarted) {
@@ -310,12 +333,15 @@ export const listOrders = asyncHandler(async (req, res) => {
 
   const { rows } = await pool.query(
     `SELECT
-       o.id,
-       o.order_number,
-       o.total,
-       o.status,
-       o.created_at,
-       u.full_name AS staff_name,
+      o.id,
+      o.order_number,
+      o.total,
+      o.status,
+      o.order_type,
+      o.table_number,
+      o.order_notes,
+      o.created_at,
+      u.full_name AS staff_name,
        p.method AS payment_method,
        COALESCE(
          json_agg(
@@ -336,7 +362,7 @@ export const listOrders = asyncHandler(async (req, res) => {
      GROUP BY o.id, u.full_name, p.method
      ORDER BY o.created_at DESC
      LIMIT 200`,
-    values
+    values,
   );
 
   res.json(rows);

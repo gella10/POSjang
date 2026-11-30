@@ -43,3 +43,38 @@ export async function api(path, { method = "GET", body } = {}) {
 
   return data;
 }
+
+// Upload a product image using FormData.
+export async function uploadImage(file) {
+  const formData = new FormData();
+  formData.append("image", file);
+
+  let res;
+
+  try {
+    res = await fetch(`${BASE}/uploads/menu-image`, {
+      method: "POST",
+      headers: {
+        ...(getToken()
+          ? { Authorization: `Bearer ${getToken()}` }
+          : {}),
+      },
+      body: formData,
+    });
+  } catch {
+    throw new Error("Unable to reach the image upload server.");
+  }
+
+  const data = await res.json().catch(() => ({}));
+
+  if (res.status === 401 && getToken()) {
+    localStorage.removeItem("pj_token");
+    window.dispatchEvent(new Event("pj-logout"));
+  }
+
+  if (!res.ok) {
+    throw new Error(data.message || "Image upload failed.");
+  }
+
+  return data;
+}

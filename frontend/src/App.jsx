@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react";
-import { api, getToken } from "./api";
+import { api, getToken, uploadImage } from "./api";
+import StaffManagement from "./StaffManagement";
 
 const DEMO_MODE = import.meta.env.DEV;
 const peso = (n) =>
@@ -59,6 +60,13 @@ const iconPaths = {
       <path d="M16 6h4v4" />
     </>
   ),
+  users: (
+    <>
+      <path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+      <circle cx="10" cy="7" r="4" />
+      <path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" />
+    </>
+  ),
   search: (
     <>
       <circle cx="10.8" cy="10.8" r="7.2" />
@@ -85,6 +93,38 @@ const iconPaths = {
       <circle cx="12" cy="12" r="3" />
     </>
   ),
+
+  "panel-left-open": (
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <rect
+        x="6"
+        y="6"
+        width="5"
+        height="12"
+        rx="1"
+        fill="currentColor"
+        stroke="none"
+      />
+    </>
+  ),
+  "panel-left-close": (
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <rect
+        x="13"
+        y="6"
+        width="5"
+        height="12"
+        rx="1"
+        fill="currentColor"
+        stroke="none"
+      />
+      <path d="M6.5 12h4" />
+      <path d="m9 9.5 2.5 2.5-2.5 2.5" />
+    </>
+  ),
+
   "eye-off": (
     <>
       <path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8" />
@@ -103,6 +143,9 @@ const iconPaths = {
     </>
   ),
   down: <path d="m6 9 6 6 6-6" />,
+  "chevron-down": <path d="m6 9 6 6 6-6" />,
+  "chevron-left": <path d="m15 18-6-6 6-6" />,
+  "chevron-right": <path d="m9 18 6-6-6-6" />,
   logout: (
     <>
       <path d="M10 17l5-5-5-5M15 12H3" />
@@ -248,51 +291,124 @@ function PasswordField({
   );
 }
 
-// The authentication screen is intentionally retained; only the local demo credentials are extended.
+// The authentication screen supports login, forgot password, and password reset.
 function Auth({ onAuth, notify }) {
-  const [mode, setMode] = useState("login");
+  const [resetToken] = useState(
+    () => new URLSearchParams(window.location.search).get("resetToken") || ""
+  );
+
+  const [mode, setMode] = useState(() => {
+    return new URLSearchParams(window.location.search).get("resetToken")
+      ? "reset"
+      : "login";
+  });
+
   const [f, setF] = useState({
-    fullName: "",
     email: "",
     password: "",
-    role: "STAFF",
+    confirmPassword: "",
   });
+
   const [busy, setBusy] = useState(false);
   const passwordRef = React.useRef(null);
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
-  const signup = mode === "signup";
+
+  const set = (k) => (e) =>
+    setF((old) => ({ ...old, [k]: e.target.value }));
+
   const forgot = mode === "forgot";
+  const resetting = mode === "reset";
+
   const submit = async (e) => {
     e.preventDefault();
+
+    if (busy) return;
+
     setBusy(true);
+
     try {
+      // Complete password reset using the token from the email link.
+      if (resetting) {
+        if (!resetToken) {
+          notify("This password reset link is invalid.", "error");
+          return;
+        }
+
+        if (f.password.length < 8 || f.password.length > 128) {
+          notify("Password must be between 8 and 128 characters.", "error");
+          return;
+        }
+
+        if (f.password !== f.confirmPassword) {
+          notify("The passwords do not match.", "error");
+          return;
+        }
+
+        await api("/auth/reset-password", {
+          method: "POST",
+          body: {
+            token: resetToken,
+            password: f.password,
+          },
+        });
+
+        localStorage.removeItem("pj_token");
+
+        // Remove the reset token from the browser address bar.
+        window.history.replaceState(
+          {},
+          document.title,
+          window.location.pathname
+        );
+
+        setF({
+          email: "",
+          password: "",
+          confirmPassword: "",
+        });
+
+        setMode("login");
+        notify("Password changed successfully. Please log in.", "ok");
+        return;
+      }
+
+      // Request a password reset email.
       if (forgot) {
         const email = f.email.trim().toLowerCase();
+
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
           notify("Enter the email address for your account.", "error");
           return;
         }
+
         // Demo builds skip the network call; real builds hit the backend.
         // The reply is deliberately generic so it never reveals whether an email is registered.
-        if (!DEMO_MODE)
+        if (!DEMO_MODE) {
           await api("/auth/forgot-password", {
             method: "POST",
             body: { email },
           });
+        }
+
         notify(
           "If that email is registered, a password reset link has been sent.",
-          "ok",
+          "ok"
         );
+
         setMode("login");
         return;
       }
+
+      // Normal login.
       const email = f.email.trim().toLowerCase();
       const password = f.password.trim();
-      if (DEMO_MODE && !signup) {
+
+      if (DEMO_MODE) {
         const owner = email === "owner@pojang.test" && password === "owner123";
         const cashier = email === "demo@pojang.test" && password === "demo123";
+
         if (owner || cashier) {
           localStorage.removeItem("pj_token");
+
           onAuth({
             id: owner ? "demo-owner" : "demo-user",
             fullName: owner ? "Demo Owner" : "Demo Cashier",
@@ -300,27 +416,46 @@ function Auth({ onAuth, notify }) {
             role: owner ? "OWNER" : "STAFF",
             demo: true,
           });
+
           notify("Demo login successful.", "ok");
           return;
         }
       }
-      if (signup) {
-        await api("/auth/register", { method: "POST", body: f });
-        notify("Registration request submitted.", "ok");
-      } else {
-        const d = await api("/auth/login", {
-          method: "POST",
-          body: { email, password },
-        });
-        if (d.token) localStorage.setItem("pj_token", d.token);
-        onAuth(d.user);
+
+      const d = await api("/auth/login", {
+        method: "POST",
+        body: { email, password },
+      });
+
+      if (d.token) {
+        localStorage.setItem("pj_token", d.token);
       }
+
+      onAuth(d.user);
     } catch (err) {
       notify(err.message, "error");
     } finally {
       setBusy(false);
     }
   };
+
+  const backToLogin = () => {
+    if (resetting) {
+      window.history.replaceState(
+        {},
+        document.title,
+        window.location.pathname
+      );
+    }
+
+    setMode("login");
+    setF({
+      email: "",
+      password: "",
+      confirmPassword: "",
+    });
+  };
+
   return (
     <main className="auth">
       <section className="auth-art" aria-hidden="true">
@@ -331,69 +466,84 @@ function Auth({ onAuth, notify }) {
         <img className="plate p2" src="/img/bulgogi.jpg" alt="" />
         <img className="plate p3" src="/img/spam.jpg" alt="" />
       </section>
+
       <section className="auth-form">
         <form onSubmit={submit} noValidate>
           <h1>
-            {forgot
-              ? "Reset password"
-              : signup
-                ? "Create account"
+            {resetting
+              ? "Choose a new password"
+              : forgot
+                ? "Reset password"
                 : "Welcome back!"}
           </h1>
+
           {forgot && (
             <p className="auth-hint">
               Enter your account email and we'll send you a link to reset your
               password.
             </p>
           )}
-          {signup && (
+
+          {resetting && (
+            <p className="auth-hint">
+              Enter your new password below. It must be between 8 and 128
+              characters.
+            </p>
+          )}
+
+          {!resetting && (
             <input
               className="pill"
-              placeholder="Full name"
-              value={f.fullName}
-              onChange={set("fullName")}
-              autoComplete="name"
+              type="email"
+              placeholder="Email"
+              value={f.email}
+              onChange={set("email")}
+              autoComplete="email"
               required
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !forgot) {
+                  e.preventDefault();
+                  passwordRef.current?.focus();
+                }
+              }}
             />
           )}
-          <input
-            className="pill"
-            type="email"
-            placeholder="Email"
-            value={f.email}
-            onChange={set("email")}
-            autoComplete="email"
-            required
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !forgot) {
-                e.preventDefault();
-                passwordRef.current?.focus();
-              }
-            }}
-          />
-          {!forgot && (
-            <div className="password-anchor">
-              <PasswordField
-                inputRef={passwordRef}
-                value={f.password}
-                onChange={set("password")}
-                placeholder="Password"
-                autoComplete={signup ? "new-password" : "current-password"}
-              />
-            </div>
+
+          {resetting ? (
+            <>
+              <div className="password-anchor">
+                <PasswordField
+                  value={f.password}
+                  onChange={set("password")}
+                  placeholder="New password"
+                  autoComplete="new-password"
+                />
+              </div>
+
+              <div className="password-anchor">
+                <PasswordField
+                  value={f.confirmPassword}
+                  onChange={set("confirmPassword")}
+                  placeholder="Confirm new password"
+                  autoComplete="new-password"
+                />
+              </div>
+            </>
+          ) : (
+            !forgot && (
+              <div className="password-anchor">
+                <PasswordField
+                  inputRef={passwordRef}
+                  value={f.password}
+                  onChange={set("password")}
+                  placeholder="Password"
+                  autoComplete="current-password"
+                />
+              </div>
+            )
           )}
-          {signup && (
-            <Dropdown
-              className="auth-role"
-              value={f.role}
-              options={[
-                { label: "Staff", value: "STAFF" },
-                { label: "Owner", value: "OWNER" },
-              ]}
-              onChange={(v) => setF((old) => ({ ...old, role: v }))}
-            />
-          )}
-          {!signup && (
+
+          {!forgot && !resetting && (
             <button
               type="button"
               className="link right"
@@ -402,35 +552,26 @@ function Auth({ onAuth, notify }) {
               Forgot password?
             </button>
           )}
+
           <button className="cta" disabled={busy}>
             {busy
               ? "Please wait…"
-              : forgot
-                ? "Send reset link"
-                : signup
-                  ? "Sign up"
+              : resetting
+                ? "Save new password"
+                : forgot
+                  ? "Send reset link"
                   : "Login"}
           </button>
+
           <p className="swap">
-            {forgot ? (
+            {(forgot || resetting) && (
               <button
                 type="button"
                 className="link"
-                onClick={() => setMode("login")}
+                onClick={backToLogin}
               >
                 Back to login
               </button>
-            ) : (
-              <>
-                {signup ? "Already have an account?" : "No account yet?"}{" "}
-                <button
-                  type="button"
-                  className="link"
-                  onClick={() => setMode(signup ? "login" : "signup")}
-                >
-                  {signup ? "Login" : "Sign up"}
-                </button>
-              </>
             )}
           </p>
         </form>
@@ -597,32 +738,6 @@ const initialStock = [
     threshold: 8,
   },
 ];
-const sampleOrders = [
-  {
-    id: "PM-1108-004",
-    time: "2:35 PM",
-    items: "2 items",
-    method: "Cash",
-    amount: 200,
-    status: "Paid",
-  },
-  {
-    id: "PM-1108-007",
-    time: "2:20 PM",
-    items: "3 items",
-    method: "G-Cash",
-    amount: 315,
-    status: "Paid",
-  },
-  {
-    id: "PM-1108-012",
-    time: "1:58 PM",
-    items: "1 item",
-    method: "Cash",
-    amount: 180,
-    status: "Paid",
-  },
-];
 function PageTitle({ eyebrow = "MAIN STORE", title, subtitle, action }) {
   return (
     <div className="page-title">
@@ -651,13 +766,13 @@ function Stat({ label, value, hint, icon, accent = false }) {
 }
 function MiniBars({ values, labels, highlight = -1 }) {
   const max = Math.max(1, ...values);
+  const axis = [max, max * (2 / 3), max * (1 / 3), 0];
   return (
     <div className="bar-chart">
       <div className="bar-y">
-        <span>₱15k</span>
-        <span>₱10k</span>
-        <span>₱5k</span>
-        <span>₱0</span>
+        {axis.map((value, index) => (
+          <span key={index}>{peso(value).replace(/\.00$/, "")}</span>
+        ))}
       </div>
       <div className="bar-area">
         <div className="grid-lines">
@@ -681,9 +796,118 @@ function MiniBars({ values, labels, highlight = -1 }) {
     </div>
   );
 }
-function Dashboard({ menu, orders, lowCount = 0, setPage }) {
-  const bars = [22, 34, 48, 72, 91, 76, 98, 64, 45];
-  const recent = orders.length ? orders.slice(0, 4) : sampleOrders;
+function Dashboard({ setPage }) {
+  const [report, setReport] = useState(null);
+  const [orders, setOrders] = useState([]);
+  const [inventory, setInventory] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadDashboard() {
+      setLoading(true);
+      setLoadError("");
+      const results = await Promise.allSettled([
+        api("/reports/daily"),
+        api("/orders"),
+        api("/inventory"),
+      ]);
+
+      if (!active) return;
+
+      const errors = [];
+      if (results[0].status === "fulfilled") {
+        setReport(results[0].value);
+      } else {
+        errors.push(
+          `Sales report: ${results[0].reason?.message || "Unable to load"}`,
+        );
+      }
+
+      if (results[1].status === "fulfilled") {
+        setOrders(Array.isArray(results[1].value) ? results[1].value : []);
+      } else {
+        errors.push(
+          `Transactions: ${results[1].reason?.message || "Unable to load"}`,
+        );
+      }
+
+      if (results[2].status === "fulfilled") {
+        setInventory(Array.isArray(results[2].value) ? results[2].value : []);
+      } else {
+        errors.push(
+          `Inventory: ${results[2].reason?.message || "Unable to load"}`,
+        );
+      }
+
+      setLoadError(errors.join(" · "));
+      setLoading(false);
+    }
+
+    loadDashboard();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const totalSales = Number(report?.total_sales || 0);
+  const transactionCount = Number(report?.order_count || 0);
+  const averageOrder = transactionCount ? totalSales / transactionCount : 0;
+  const lowStockItems = inventory.filter(
+    (item) =>
+      item.is_active !== false &&
+      (item.is_low_stock === true ||
+        Number(item.stock_quantity || 0) <= Number(item.reorder_level || 0)),
+  );
+  const recent = orders.slice(0, 4);
+  const favorites = [...(report?.items || [])]
+    .sort((a, b) => Number(b.quantity_sold || 0) - Number(a.quantity_sold || 0))
+    .slice(0, 3);
+  const labels = [
+    "9 AM",
+    "10 AM",
+    "11 AM",
+    "12 PM",
+    "1 PM",
+    "2 PM",
+    "3 PM",
+    "4 PM",
+    "5 PM",
+  ];
+  const reportDate = report?.date ? String(report.date).slice(0, 10) : "";
+  const hourlyValues = Array(9).fill(0);
+
+  if (reportDate) {
+    orders.forEach((order) => {
+      if (order.status !== "COMPLETED" || !order.created_at) return;
+      const createdAt = new Date(order.created_at);
+      if (Number.isNaN(createdAt.getTime())) return;
+      const orderDate = createdAt.toLocaleDateString("en-CA", {
+        timeZone: "Asia/Manila",
+      });
+      const hour = Number(
+        createdAt.toLocaleString("en-US", {
+          hour: "numeric",
+          hour12: false,
+          timeZone: "Asia/Manila",
+        }),
+      );
+      if (orderDate === reportDate && hour >= 9 && hour <= 17) {
+        hourlyValues[hour - 9] += Number(order.total || 0);
+      }
+    });
+  }
+
+  const currentHour = Number(
+    new Date().toLocaleString("en-US", {
+      hour: "numeric",
+      hour12: false,
+      timeZone: "Asia/Manila",
+    }),
+  );
+
   return (
     <div className="page-content">
       <PageTitle
@@ -695,30 +919,39 @@ function Dashboard({ menu, orders, lowCount = 0, setPage }) {
           </button>
         }
       />
+      {loadError && (
+        <div className="tip-card">
+          <Icon name="alert" />
+          <div>
+            <b>Some dashboard data could not be loaded</b>
+            <p>{loadError}</p>
+          </div>
+        </div>
+      )}
       <div className="stats-grid">
         <Stat
           accent
           label="Today's sales"
-          value={peso(12480)}
-          hint="↑ 12% compared with yesterday"
+          value={loading ? "Loading…" : peso(totalSales)}
+          hint="Completed orders today"
           icon="sales"
         />
         <Stat
           label="Transactions"
-          value="48"
-          hint="4 more than yesterday"
+          value={loading ? "Loading…" : String(transactionCount)}
+          hint="Completed orders today"
           icon="order"
         />
         <Stat
           label="Average order"
-          value={peso(260)}
-          hint="Across cash and e-wallet payments"
+          value={loading ? "Loading…" : peso(averageOrder)}
+          hint="Average completed order today"
           icon="cart"
         />
         <Stat
           label="Low-stock items"
-          value={String(lowCount)}
-          hint="Check your inventory before the rush"
+          value={loading ? "Loading…" : String(lowStockItems.length)}
+          hint="Based on current inventory levels"
           icon="alert"
         />
       </div>
@@ -729,22 +962,14 @@ function Dashboard({ menu, orders, lowCount = 0, setPage }) {
               <h2>Sales throughout the day</h2>
               <p>Today · Hourly performance</p>
             </div>
-            <span className="soft-tag">Total ₱12,480</span>
+            <span className="soft-tag">Total {peso(totalSales)}</span>
           </div>
           <MiniBars
-            values={bars}
-            labels={[
-              "9 AM",
-              "10 AM",
-              "11 AM",
-              "12 PM",
-              "1 PM",
-              "2 PM",
-              "3 PM",
-              "4 PM",
-              "5 PM",
-            ]}
-            highlight={6}
+            values={hourlyValues}
+            labels={labels}
+            highlight={
+              currentHour >= 9 && currentHour <= 17 ? currentHour - 9 : -1
+            }
           />
         </section>
         <section className="panel favorites">
@@ -752,35 +977,25 @@ function Dashboard({ menu, orders, lowCount = 0, setPage }) {
             <h2>Today's crowd favorites</h2>
             <span className="fire">✦</span>
           </div>
-          {[
-            {
-              name: "Jin Ramen Spicy",
-              sold: 34,
-              price: 85,
-              img: "/img/jinramen_spicy.jpg",
-            },
-            {
-              name: "Tteokbokki w/ sauce",
-              sold: 28,
-              price: 30,
-              img: "/img/tteokbokki.jpg",
-            },
-            {
-              name: "Samyang Buldak",
-              sold: 21,
-              price: 100,
-              img: "/img/samyanghot_buldak.jpg",
-            },
-          ].map((x) => (
-            <div className="favorite-row" key={x.name}>
-              <img src={x.img} />
-              <div>
-                <b>{x.name}</b>
-                <small>{x.sold} sold</small>
+          {loading ? (
+            <p>Loading today's item sales…</p>
+          ) : favorites.length === 0 ? (
+            <p>No items sold today yet.</p>
+          ) : (
+            favorites.map((item) => (
+              <div className="favorite-row" key={item.item_name}>
+                <img
+                  src={photoFor({ name: item.item_name })}
+                  alt={item.item_name}
+                />
+                <div>
+                  <b>{item.item_name}</b>
+                  <small>{Number(item.quantity_sold || 0)} sold</small>
+                </div>
+                <strong>{peso(item.total_sales)}</strong>
               </div>
-              <strong>{peso(x.price)}</strong>
-            </div>
-          ))}
+            ))
+          )}
         </section>
         <section className="panel transactions">
           <div className="panel-head">
@@ -792,7 +1007,11 @@ function Dashboard({ menu, orders, lowCount = 0, setPage }) {
               View all <span>→</span>
             </button>
           </div>
-          <TransactionTable rows={recent} />
+          {loading ? (
+            <p>Loading transactions…</p>
+          ) : (
+            <TransactionTable rows={recent} />
+          )}
         </section>
         <section className="right-stack">
           <div className="panel quick">
@@ -810,8 +1029,31 @@ function Dashboard({ menu, orders, lowCount = 0, setPage }) {
           <div className="tip-card">
             <Icon name="alert" />
             <div>
-              <b>Running low: Leche Flan</b>
-              <p>Only 5 packs left. Review inventory before the next rush.</p>
+              {loading ? (
+                <>
+                  <b>Checking inventory</b>
+                  <p>Loading current stock levels…</p>
+                </>
+              ) : lowStockItems.length === 0 ? (
+                <>
+                  <b>All stocked up</b>
+                  <p>
+                    No active inventory items are currently at or below their
+                    reorder levels.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <b>Running low: {lowStockItems[0].name}</b>
+                  <p>
+                    {Number(lowStockItems[0].stock_quantity || 0)}{" "}
+                    {lowStockItems[0].unit} left.
+                    {lowStockItems.length > 1
+                      ? ` ${lowStockItems.length - 1} more item(s) need attention.`
+                      : " Review inventory before the next rush."}
+                  </p>
+                </>
+              )}
             </div>
           </div>
         </section>
@@ -819,53 +1061,369 @@ function Dashboard({ menu, orders, lowCount = 0, setPage }) {
     </div>
   );
 }
-function TransactionTable({ rows, showDate = false }) {
-  return (
-    <div className="table-wrap">
-      <table>
-        <thead>
+
+function TransactionTable({ rows = [], showDate = false }) {
+  const [selectedTransaction, setSelectedTransaction] = useState(null);
+
+  const formatDate = (value) => {
+    if (!value) return "—";
+
+    return new Date(value).toLocaleDateString("en-PH", {
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+    });
+  };
+
+  const formatTime = (value) => {
+    if (!value) return "—";
+
+    return new Date(value).toLocaleTimeString("en-PH", {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  };
+
+  const paymentLabel = (transaction) => {
+    const method = (
+      transaction.method ||
+      transaction.payment_method ||
+      ""
+    ).toUpperCase();
+
+    if (method === "GCASH") return "G-Cash";
+    if (method === "CASH") return "Cash";
+
+    return method || "—";
+  };
+
+  const escapeHtml = (value) =>
+    String(value ?? "").replace(/[&<>"']/g, (character) => {
+      const entities = {
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      };
+
+      return entities[character];
+    });
+
+  const printReceipt = (transaction) => {
+    const items = Array.isArray(transaction.items) ? transaction.items : [];
+
+    const itemRows = items
+      .map((item) => {
+        const name = escapeHtml(item.name || item.product_name || "Menu item");
+        const quantity = Number(item.quantity || item.qty || 0);
+        const unitPrice = Number(
+          item.unitPrice ?? item.price ?? item.unit_price ?? 0,
+        );
+        const lineTotal = Number(item.lineTotal ?? unitPrice * quantity);
+
+        return `
           <tr>
-            <th>TRANSACTION</th>
-            {showDate && <th>DATE</th>}
-            <th>TIME</th>
-            <th>PAYMENT</th>
-            <th>AMOUNT</th>
-            <th></th>
+            <td>${name}</td>
+            <td>${quantity}</td>
+            <td>₱${lineTotal.toFixed(2)}</td>
           </tr>
-        </thead>
-        <tbody>
-          {rows.map((r, i) => (
-            <tr key={r.id || i}>
-              <td>
-                <b>{r.id || r.order_number}</b>
-              </td>
-              {showDate && (
-                <td>
-                  {r._dateKey
-                    ? new Date(`${r._dateKey}T00:00:00`).toLocaleDateString(
-                        "en-PH",
-                        { year: "numeric", month: "short", day: "numeric" },
-                      )
-                    : "—"}
-                </td>
-              )}
-              <td>
-                {r.time ||
-                  new Date(r.created_at || Date.now()).toLocaleTimeString(
-                    "en-PH",
-                    { hour: "numeric", minute: "2-digit" },
-                  )}
-              </td>
-              <td>{r.method || r.payment_method || "Cash"}</td>
-              <td>
-                <b>{peso(r.amount ?? r.total)}</b>
-              </td>
-              <td>›</td>
+        `;
+      })
+      .join("");
+
+    const total = Number(transaction.amount ?? transaction.total ?? 0);
+    const receiptWindow = window.open("", "_blank", "width=420,height=720");
+
+    if (!receiptWindow) {
+      alert("Please allow pop-ups to print the receipt.");
+      return;
+    }
+
+    receiptWindow.document.write(`
+      <!DOCTYPE html>
+      <html>
+        <head>
+          <title>Receipt - ${escapeHtml(transaction.order_number || transaction.id)}</title>
+          <meta charset="UTF-8" />
+          <style>
+            body {
+              font-family: Arial, sans-serif;
+              max-width: 360px;
+              margin: 25px auto;
+              padding: 15px;
+              color: #222;
+            }
+            h2, p { text-align: center; }
+            h2 { margin-bottom: 5px; }
+            .muted { color: #666; font-size: 12px; }
+            .divider {
+              border-top: 1px dashed #999;
+              margin: 15px 0;
+            }
+            table { width: 100%; border-collapse: collapse; }
+            th, td {
+              padding: 8px 3px;
+              text-align: left;
+              font-size: 12px;
+              border-bottom: 1px solid #eee;
+            }
+            th:last-child, td:last-child { text-align: right; }
+            .total {
+              display: flex;
+              justify-content: space-between;
+              font-size: 18px;
+              font-weight: bold;
+              margin-top: 15px;
+            }
+            .footer {
+              margin-top: 25px;
+              text-align: center;
+              font-size: 12px;
+            }
+          </style>
+        </head>
+        <body>
+          <h2>POJANGMACHA</h2>
+          <p class="muted">Transaction Receipt</p>
+          <div class="divider"></div>
+
+          <p>
+            <strong>${escapeHtml(transaction.order_number || transaction.id)}</strong>
+          </p>
+          <p class="muted">
+            ${escapeHtml(formatDate(transaction.created_at))}
+            ${escapeHtml(formatTime(transaction.created_at))}
+          </p>
+          <p class="muted">
+            Cashier: ${escapeHtml(transaction.staff_name || "—")}
+          </p>
+          <p class="muted">
+            Payment: ${escapeHtml(paymentLabel(transaction))}
+          </p>
+
+          <div class="divider"></div>
+
+          <table>
+            <thead>
+              <tr>
+                <th>Item</th>
+                <th>Qty</th>
+                <th>Amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${itemRows || '<tr><td colspan="3">No item details available</td></tr>'}
+            </tbody>
+          </table>
+
+          <div class="total">
+            <span>Total</span>
+            <span>₱${total.toFixed(2)}</span>
+          </div>
+
+          <div class="divider"></div>
+          <p class="footer">Thank you for your purchase!</p>
+          <script>
+            window.onload = function () {
+              window.print();
+            };
+          </script>
+        </body>
+      </html>
+    `);
+
+    receiptWindow.document.close();
+  };
+
+  return (
+    <>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>TRANSACTION</th>
+              {showDate && <th>DATE</th>}
+              <th>TIME</th>
+              <th>PAYMENT</th>
+              <th>AMOUNT</th>
+              <th></th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+
+          <tbody>
+            {rows.length === 0 ? (
+              <tr>
+                <td colSpan={showDate ? 6 : 5}>No transactions yet.</td>
+              </tr>
+            ) : (
+              rows.map((r, i) => (
+                <tr key={r.id || i}>
+                  <td>
+                    <b>{r.order_number || r.id}</b>
+                  </td>
+
+                  {showDate && (
+                    <td>
+                      {r._dateKey
+                        ? new Date(`${r._dateKey}T00:00:00`).toLocaleDateString(
+                            "en-PH",
+                            {
+                              year: "numeric",
+                              month: "short",
+                              day: "numeric",
+                            },
+                          )
+                        : formatDate(r.created_at)}
+                    </td>
+                  )}
+
+                  <td>{r.time || formatTime(r.created_at)}</td>
+
+                  <td>{paymentLabel(r)}</td>
+
+                  <td>
+                    <b>{peso(r.amount ?? r.total)}</b>
+                  </td>
+
+                  <td>
+                    <button
+                      type="button"
+                      className="receipt-view-btn"
+                      onClick={() => setSelectedTransaction(r)}
+                      title="View transaction receipt"
+                      aria-label={`View receipt for ${r.order_number || r.id}`}
+                    >
+                      ›
+                    </button>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {selectedTransaction && (
+        <div
+          className="modal-backdrop receipt-backdrop"
+          role="presentation"
+          onClick={() => setSelectedTransaction(null)}
+        >
+          <section
+            className="panel receipt-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Transaction receipt"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="panel-head receipt-header">
+              <div>
+                <h2>Transaction Receipt</h2>
+                <small>
+                  {selectedTransaction.order_number || selectedTransaction.id}
+                </small>
+              </div>
+
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setSelectedTransaction(null)}
+                aria-label="Close receipt"
+              >
+                <Icon name="close" />
+              </button>
+            </div>
+
+            <div className="receipt-total-highlight">
+              <small>TOTAL PAID</small>
+              <h1>
+                {peso(selectedTransaction.amount ?? selectedTransaction.total)}
+              </h1>
+              <span>{selectedTransaction.status || "Completed"}</span>
+            </div>
+
+            <div className="receipt-details">
+              <div>
+                <b>Transaction:</b>{" "}
+                {selectedTransaction.order_number || selectedTransaction.id}
+              </div>
+              <div>
+                <b>Date:</b> {formatDate(selectedTransaction.created_at)}
+              </div>
+              <div>
+                <b>Time:</b> {formatTime(selectedTransaction.created_at)}
+              </div>
+              <div>
+                <b>Payment:</b> {paymentLabel(selectedTransaction)}
+              </div>
+              <div>
+                <b>Cashier:</b> {selectedTransaction.staff_name || "—"}
+              </div>
+            </div>
+
+            <div className="receipt-items">
+              <h3>Purchased Items</h3>
+
+              {Array.isArray(selectedTransaction.items) &&
+              selectedTransaction.items.length > 0 ? (
+                selectedTransaction.items.map((item, index) => {
+                  const quantity = Number(item.quantity || item.qty || 0);
+                  const unitPrice = Number(
+                    item.unitPrice ?? item.price ?? item.unit_price ?? 0,
+                  );
+                  const lineTotal = Number(
+                    item.lineTotal ?? unitPrice * quantity,
+                  );
+
+                  return (
+                    <div className="receipt-item-row" key={item.id || index}>
+                      <div>
+                        <b>{item.name || item.product_name || "Menu item"}</b>
+                        <small>
+                          {quantity} × {peso(unitPrice)}
+                        </small>
+                      </div>
+
+                      <b>{peso(lineTotal)}</b>
+                    </div>
+                  );
+                })
+              ) : (
+                <p className="receipt-muted">
+                  Item details are not available for this transaction.
+                </p>
+              )}
+            </div>
+
+            <div className="receipt-final-total">
+              <span>Total</span>
+              <span>
+                {peso(selectedTransaction.amount ?? selectedTransaction.total)}
+              </span>
+            </div>
+
+            <div className="receipt-actions">
+              <button
+                type="button"
+                className="primary-btn"
+                onClick={() => printReceipt(selectedTransaction)}
+              >
+                Print Receipt
+              </button>
+
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => setSelectedTransaction(null)}
+              >
+                Close
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -875,22 +1433,33 @@ function POSPage({ menu, setMenu, notify, onOrder }) {
   const [cart, setCart] = useState([]);
   const [orderType, setOrderType] = useState("Take out");
   const [payment, setPayment] = useState("Cash");
+  const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [table, setTable] = useState("");
   const [note, setNote] = useState("");
+
+  const isAutomatedTestCategory = (name) =>
+    String(name || "")
+      .toLowerCase()
+      .startsWith("automated test category ");
+
   const categories = [
     "All items",
-    "Noodles",
-    "Rice Meals",
-    "Toppings",
-    "Drinks",
-    "Snacks",
+    ...new Set(
+      menu
+        .map((item) => item.category)
+        .filter((name) => name && !isAutomatedTestCategory(name)),
+    ),
   ];
+
   const shown = menu.filter(
     (m) =>
+      !isAutomatedTestCategory(m.category) &&
+      !m.name.toLowerCase().startsWith("automated test buldak ") &&
       (category === "All items" || m.category === category) &&
       m.name.toLowerCase().includes(search.toLowerCase()) &&
       m.status === "Active",
   );
+
   const add = (m) =>
     setCart((old) => {
       const found = old.find((x) => x.id === m.id);
@@ -898,34 +1467,75 @@ function POSPage({ menu, setMenu, notify, onOrder }) {
         ? old.map((x) => (x.id === m.id ? { ...x, qty: x.qty + 1 } : x))
         : [...old, { ...m, qty: 1 }];
     });
+
   const setQty = (id, d) =>
     setCart((old) =>
       old
         .map((x) => (x.id === id ? { ...x, qty: x.qty + d } : x))
         .filter((x) => x.qty > 0),
     );
+
   const total = cart.reduce((s, x) => s + x.price * x.qty, 0);
   const count = cart.reduce((s, x) => s + x.qty, 0);
-  const checkout = () => {
-    if (!cart.length) return;
-    const o = {
-      id: `PM-${Date.now().toString().slice(-8)}`,
-      created_at: new Date().toISOString(),
-      time: new Date().toLocaleTimeString("en-PH", {
-        hour: "numeric",
-        minute: "2-digit",
-      }),
-      items: `${count} items`,
-      method: payment,
-      amount: total,
-      status: "Paid",
-      cart,
-    };
-    onOrder(o);
-    setCart([]);
-    setNote("");
-    notify("Order placed successfully.", "ok");
+
+  const checkout = async () => {
+    if (!cart.length || checkoutLoading) return;
+
+    const items = cart.map((item) => ({
+      menuItemId: Number(item.id),
+      quantity: item.qty,
+    }));
+
+    if (
+      items.some(
+        (item) =>
+          !Number.isInteger(item.menuItemId) ||
+          item.menuItemId <= 0 ||
+          !Number.isInteger(item.quantity) ||
+          item.quantity < 1,
+      )
+    ) {
+      notify("Invalid menu item or quantity. Please check your cart.", "error");
+      return;
+    }
+
+    setCheckoutLoading(true);
+
+    try {
+      const result = await api("/orders", {
+        method: "POST",
+        body: {
+          items,
+          paymentMethod: payment === "G-Cash" ? "GCASH" : "CASH",
+          orderType: orderType === "Dine in" ? "DINE_IN" : "TAKE_OUT",
+          tableNumber: orderType === "Dine in" ? table.trim() : "",
+          orderNotes: note.trim(),
+        },
+      });
+
+      const order = {
+        ...result,
+        id: result.id,
+        order_number: result.order_number,
+        created_at: result.created_at,
+        items: result.items,
+        method:
+          result.payment?.method || (payment === "G-Cash" ? "GCASH" : "CASH"),
+        amount: Number(result.total),
+        status: result.status,
+      };
+
+      onOrder(order);
+      setCart([]);
+      setNote("");
+      notify(`Order ${result.order_number} placed successfully.`, "ok");
+    } catch (error) {
+      notify(error.message || "Unable to place order.", "error");
+    } finally {
+      setCheckoutLoading(false);
+    }
   };
+
   return (
     <div className="page-content pos-page">
       <PageTitle
@@ -1015,6 +1625,16 @@ function POSPage({ menu, setMenu, notify, onOrder }) {
               onChange={(e) => setTable(e.target.value.replace(/\D/g, ""))}
             />
           )}
+
+          <textarea
+            className="plain-input"
+            placeholder="Order notes (optional)"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            maxLength={500}
+            rows={2}
+          />
+
           <div className="order-lines">
             {cart.length === 0 ? (
               <div className="order-empty">
@@ -1027,7 +1647,7 @@ function POSPage({ menu, setMenu, notify, onOrder }) {
             ) : (
               cart.map((x) => (
                 <div className="order-line" key={x.id}>
-                  <img src={photoFor(x)} />
+                  <img src={photoFor(x)} alt={x.name} />
                   <div className="order-line-info">
                     <b>{x.name}</b>
                     <small>{peso(x.price)} each</small>
@@ -1072,10 +1692,11 @@ function POSPage({ menu, setMenu, notify, onOrder }) {
             </div>
             <button
               className="primary-btn checkout"
-              disabled={!cart.length}
+              disabled={!cart.length || checkoutLoading}
               onClick={checkout}
             >
-              Checkout · {peso(total)} <span>→</span>
+              {checkoutLoading ? "Processing..." : `Checkout · ${peso(total)}`}
+              {!checkoutLoading && <span>→</span>}
             </button>
           </div>
         </aside>
@@ -1084,80 +1705,255 @@ function POSPage({ menu, setMenu, notify, onOrder }) {
   );
 }
 
-function MenuManagement({ menu, setMenu, setStock, notify }) {
+function MenuManagement({ menu, setMenu, notify }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("All categories");
   const [status, setStatus] = useState("All status");
   const [editing, setEditing] = useState(null);
-  // Keep the view and delete dialogs in local component state.
   const [viewing, setViewing] = useState(null);
   const [deleting, setDeleting] = useState(null);
+  const [categories, setCategories] = useState([]);
+  const [saving, setSaving] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
+
+  // Convert database menu records into the format used by the frontend.
+  const mapMenuItem = (
+    item,
+    fallbackCategory = "Uncategorized",
+    photo = "",
+  ) => ({
+    id: Number(item.id),
+    name: item.name,
+    description: item.description || "",
+    price: Number(item.price || 0),
+    category: item.category_name || fallbackCategory,
+    status: item.is_available ? "Active" : "Inactive",
+    photo: photo || item.image_url || "",
+  });
+
+  // Load real menu products and categories from the backend.
+  useEffect(() => {
+    let mounted = true;
+
+    const loadMenu = async () => {
+      try {
+        const [menuRows, categoryRows] = await Promise.all([
+          api("/menu"),
+          api("/menu/categories"),
+        ]);
+
+        if (!mounted) return;
+
+        setCategories(
+          categoryRows.filter(
+            (category) =>
+              !category.name
+                .toLowerCase()
+                .startsWith("automated test category "),
+          ),
+        );
+        setMenu(menuRows.map((item) => mapMenuItem(item)));
+      } catch (error) {
+        if (mounted) {
+          notify(error.message || "Unable to load menu products.", "error");
+        }
+      }
+    };
+
+    loadMenu();
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const categoryNames = categories.map((category) => category.name);
+
   const rows = menu.filter(
     (m) =>
+      !m.name.toLowerCase().startsWith("automated test buldak ") &&
       m.name.toLowerCase().includes(query.toLowerCase()) &&
       (filter === "All categories" || m.category === filter) &&
       (status === "All status" || m.status === status),
   );
-  const save = () => {
-    if (!editing.name.trim() || Number(editing.price) < 0) {
+
+  const handleImageChange = async (e) => {
+    const file = e.target.files?.[0];
+
+    if (!file) return;
+
+    const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
+
+    if (!allowedTypes.includes(file.type)) {
+      notify("Only JPG, PNG, and WEBP images are allowed.", "error");
+      e.target.value = "";
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      notify("Image must be 5 MB or smaller.", "error");
+      e.target.value = "";
+      return;
+    }
+
+    setUploadingImage(true);
+
+    try {
+      const result = await uploadImage(file);
+
+      setEditing((previous) => ({
+        ...previous,
+        photo: result.imageUrl,
+      }));
+
+      notify("Product image uploaded successfully.", "ok");
+    } catch (error) {
+      notify(error.message || "Unable to upload image.", "error");
+    } finally {
+      setUploadingImage(false);
+      e.target.value = "";
+    }
+  };
+
+  const save = async () => {
+    if (
+      !editing.name.trim() ||
+      editing.price === "" ||
+      !Number.isFinite(Number(editing.price)) ||
+      Number(editing.price) < 0
+    ) {
       notify("Please enter a valid product name and price.", "error");
       return;
     }
-    setMenu((old) =>
-      editing.id
-        ? old.map((x) =>
-            x.id === editing.id
-              ? { ...editing, price: Number(editing.price) }
-              : x,
-          )
-        : [
-            ...old,
-            {
-              ...editing,
-              id: Math.max(0, ...old.map((x) => x.id)) + 1,
-              price: Number(editing.price),
-            },
-          ],
+
+    const selectedCategory = categories.find(
+      (category) => category.name === editing.category,
     );
-    // A brand-new menu item is mirrored into inventory (starts at 0 on hand).
-    if (!editing.id) {
-      const unitFor = {
-        Noodles: "packs",
-        Toppings: "packs",
-        Drinks: "bottles",
-        Desserts: "pieces",
-        Snacks: "pieces",
-        "Rice Meals": "servings",
-        Sides: "servings",
-      };
-      const key = editing.name.trim().toLowerCase();
-      setStock((old) =>
-        old.some((x) => x.name.trim().toLowerCase() === key)
-          ? old
-          : [
-              ...old,
-              {
-                id: Math.max(0, ...old.map((x) => x.id)) + 1,
-                name: editing.name.trim(),
-                category: editing.category,
-                stock: 0,
-                unit: unitFor[editing.category] || "pieces",
-                threshold: 10,
-              },
-            ],
+
+    const payload = {
+      name: editing.name.trim(),
+      description: editing.description || null,
+      imageUrl: editing.photo || null,
+      price: Number(editing.price),
+      categoryId: selectedCategory ? Number(selectedCategory.id) : null,
+      isAvailable: editing.status === "Active",
+    };
+
+    setSaving(true);
+
+    try {
+      let savedItem;
+
+      if (editing.id) {
+        savedItem = await api(`/menu/${editing.id}`, {
+          method: "PATCH",
+          body: payload,
+        });
+      } else {
+        savedItem = await api("/menu", {
+          method: "POST",
+          body: payload,
+        });
+      }
+
+      const categoryName = selectedCategory?.name || "Uncategorized";
+      const mappedItem = mapMenuItem(
+        {
+          ...savedItem,
+          category_name: categoryName,
+        },
+        categoryName,
+        editing.photo || "",
       );
+
+      setMenu((old) =>
+        editing.id
+          ? old.map((item) => (item.id === editing.id ? mappedItem : item))
+          : [...old, mappedItem],
+      );
+
+      setEditing(null);
+      notify(
+        editing.id
+          ? "Product updated successfully."
+          : "Product added successfully.",
+        "ok",
+      );
+    } catch (error) {
+      notify(error.message || "Unable to save product.", "error");
+    } finally {
+      setSaving(false);
     }
-    setEditing(null);
-    notify("Product saved.", "ok");
   };
-  const toggle = (id) =>
-    setMenu((old) =>
-      old.map((x) =>
-        x.id === id
-          ? { ...x, status: x.status === "Active" ? "Inactive" : "Active" }
-          : x,
-      ),
-    );
+
+  // Change availability in the database instead of only changing local state.
+  const toggle = async (item) => {
+    try {
+      const updated = await api(`/menu/${item.id}`, {
+        method: "PATCH",
+        body: {
+          isAvailable: item.status !== "Active",
+        },
+      });
+
+      setMenu((old) =>
+        old.map((existing) =>
+          existing.id === item.id
+            ? mapMenuItem(
+                {
+                  ...updated,
+                  category_name: item.category,
+                },
+                item.category,
+                item.photo,
+              )
+            : existing,
+        ),
+      );
+
+      notify(
+        item.status === "Active"
+          ? "Product marked as inactive."
+          : "Product marked as active.",
+        "ok",
+      );
+    } catch (error) {
+      notify(error.message || "Unable to update product status.", "error");
+    }
+  };
+
+  // Deactivate products instead of deleting historical database records.
+  const deactivate = async () => {
+    if (!deleting) return;
+
+    try {
+      const updated = await api(`/menu/${deleting.id}`, {
+        method: "PATCH",
+        body: { isAvailable: false },
+      });
+
+      setMenu((old) =>
+        old.map((item) =>
+          item.id === deleting.id
+            ? mapMenuItem(
+                {
+                  ...updated,
+                  category_name: deleting.category,
+                },
+                deleting.category,
+                deleting.photo,
+              )
+            : item,
+        ),
+      );
+
+      notify("Product deactivated successfully.", "ok");
+      setDeleting(null);
+    } catch (error) {
+      notify(error.message || "Unable to deactivate product.", "error");
+    }
+  };
+
   return (
     <div className="page-content">
       <PageTitle
@@ -1169,10 +1965,13 @@ function MenuManagement({ menu, setMenu, setStock, notify }) {
             onClick={() =>
               setEditing({
                 name: "",
-                category: "Noodles",
+                category: categories.some((c) => c.name === "Noodles")
+                  ? "Noodles"
+                  : categories[0]?.name || "Uncategorized",
                 price: "",
                 status: "Active",
                 photo: "",
+                description: "",
               })
             }
           >
@@ -1180,6 +1979,7 @@ function MenuManagement({ menu, setMenu, setStock, notify }) {
           </button>
         }
       />
+
       <div className="management-layout">
         <section className="panel catalog-panel">
           <div className="catalog-toolbar">
@@ -1191,20 +1991,20 @@ function MenuManagement({ menu, setMenu, setStock, notify }) {
                 onChange={(e) => setQuery(e.target.value)}
               />
             </label>
+
             <Dropdown
               value={filter}
-              options={[
-                "All categories",
-                ...new Set(menu.map((x) => x.category)),
-              ]}
+              options={["All categories", ...categoryNames]}
               onChange={setFilter}
             />
+
             <Dropdown
               value={status}
               options={["All status", "Active", "Inactive"]}
               onChange={setStatus}
             />
           </div>
+
           <div className="table-wrap">
             <table>
               <thead>
@@ -1216,103 +2016,127 @@ function MenuManagement({ menu, setMenu, setStock, notify }) {
                   <th>ACTIONS</th>
                 </tr>
               </thead>
+
               <tbody>
-                {rows.map((m) => (
-                  <tr key={m.id}>
+                {rows.map((item) => (
+                  <tr key={item.id}>
                     <td>
                       <div className="product-cell">
-                        <img src={photoFor(m)} alt="" />
-                        <b>{m.name}</b>
+                        <img src={photoFor(item)} alt="" />
+                        <b>{item.name}</b>
                       </div>
                     </td>
-                    <td>{m.category}</td>
-                    <td>{peso(m.price)}</td>
+
+                    <td>{item.category}</td>
+                    <td>{peso(item.price)}</td>
+
                     <td>
                       <button
-                        className={`status-pill ${m.status.toLowerCase()}`}
-                        onClick={() => toggle(m.id)}
+                        className={`status-pill ${item.status.toLowerCase()}`}
+                        onClick={() => toggle(item)}
                       >
-                        {m.status}
+                        {item.status}
                       </button>
                     </td>
+
                     <td>
                       <div className="row-actions">
                         <button
                           className="table-action"
-                          onClick={() => setViewing(m)}
-                          aria-label={`View ${m.name}`}
+                          onClick={() => setViewing(item)}
+                          aria-label={`View ${item.name}`}
                           title="View"
                         >
                           <Icon name="view" size={16} />
                         </button>
+
                         <button
                           className="table-action"
-                          onClick={() => setEditing({ ...m })}
-                          aria-label={`Edit ${m.name}`}
+                          onClick={() => setEditing({ ...item })}
+                          aria-label={`Edit ${item.name}`}
                           title="Edit"
                         >
                           <Icon name="edit" size={16} />
                         </button>
-                        <button
-                          className="table-action danger-action"
-                          onClick={() => setDeleting(m)}
-                          aria-label={`Delete ${m.name}`}
-                          title="Delete"
-                        >
-                          <Icon name="trash" size={16} />
-                        </button>
+
+                        {item.isActive === false ? (
+                          <button
+                            className="table-action"
+                            onClick={() => activate(item)}
+                            disabled={saving}
+                            aria-label={`Reactivate ${item.name}`}
+                            title="Reactivate"
+                          >
+                            <Icon name="check" size={16} />
+                          </button>
+                        ) : (
+                          <button
+                            className="table-action danger-action"
+                            onClick={() => setDeleting(item)}
+                            disabled={saving}
+                            aria-label={`Deactivate ${item.name}`}
+                            title="Deactivate"
+                          >
+                            <Icon name="trash" size={16} />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+
             {!rows.length && (
               <div className="empty-state">No products match your filters.</div>
             )}
           </div>
         </section>
+
         {editing && (
           <aside className="panel edit-panel">
             <div className="panel-head">
               <h2>{editing.id ? "Edit product" : "Add product"}</h2>
+
               <button className="icon-btn" onClick={() => setEditing(null)}>
                 <Icon name="close" />
               </button>
             </div>
+
             <div className="edit-photo">
               <img src={photoFor(editing)} alt="Product preview" />
+
               <div className="photo-upload-copy">
                 <b>
-                  {editing.photo ? "Photo selected" : "Product photo"}
-                  <small>JPG, PNG or WEBP</small>
+                  {uploadingImage
+                    ? "Uploading photo..."
+                    : editing.photo
+                      ? "Product photo selected"
+                      : "Add product photo"}
                 </b>
+
+                <small>JPG, PNG or WEBP · Maximum 5 MB</small>
+
                 <label className="upload-photo-btn">
-                  <Icon name="download" size={14} />{" "}
-                  {editing.photo ? "Change photo" : "Attach photo"}
+                  <Icon name="upload" size={16} />
+                  <span>
+                    {uploadingImage ? "Uploading..." : "Choose product photo"}
+                  </span>
+
                   <input
                     type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      if (file.size > 3 * 1024 * 1024) {
-                        notify(
-                          "Please choose an image smaller than 3 MB.",
-                          "error",
-                        );
-                        e.target.value = "";
-                        return;
-                      }
-                      const reader = new FileReader();
-                      reader.onload = () =>
-                        setEditing((old) => ({ ...old, photo: reader.result }));
-                      reader.readAsDataURL(file);
-                    }}
+                    accept="image/jpeg,image/png,image/webp"
+                    onChange={handleImageChange}
+                    disabled={uploadingImage || saving}
                   />
                 </label>
+
+                {uploadingImage && (
+                  <small>Uploading image to Cloudinary...</small>
+                )}
               </div>
             </div>
+
             <label>
               Product name
               <input
@@ -1323,22 +2147,18 @@ function MenuManagement({ menu, setMenu, setStock, notify }) {
                 placeholder="Enter product name"
               />
             </label>
+
             <label>
               Category
               <Dropdown
                 value={editing.category}
-                options={[
-                  "Noodles",
-                  "Rice Meals",
-                  "Snacks",
-                  "Toppings",
-                  "Drinks",
-                  "Desserts",
-                  "Sides",
-                ]}
-                onChange={(v) => setEditing({ ...editing, category: v })}
+                options={categoryNames}
+                onChange={(value) =>
+                  setEditing({ ...editing, category: value })
+                }
               />
             </label>
+
             <div className="form-pair">
               <label>
                 Price (PHP)
@@ -1346,34 +2166,50 @@ function MenuManagement({ menu, setMenu, setStock, notify }) {
                   className="price-input"
                   type="number"
                   min="0"
+                  step="0.01"
                   value={editing.price}
                   onChange={(e) =>
                     setEditing({ ...editing, price: e.target.value })
                   }
                 />
               </label>
+
               <label>
                 Status
                 <Dropdown
                   value={editing.status}
                   options={["Active", "Inactive"]}
-                  onChange={(v) => setEditing({ ...editing, status: v })}
+                  onChange={(value) =>
+                    setEditing({ ...editing, status: value })
+                  }
                 />
               </label>
             </div>
+
             <div className="edit-actions">
               <button
                 className="secondary-btn"
                 onClick={() => setEditing(null)}
+                disabled={saving}
               >
                 Cancel
               </button>
-              <button className="primary-btn" onClick={save}>
-                Save changes
+
+              <button
+                className="primary-btn"
+                onClick={save}
+                disabled={saving || uploadingImage}
+              >
+                {uploadingImage
+                  ? "Uploading photo..."
+                  : saving
+                    ? "Saving..."
+                    : "Save changes"}
               </button>
             </div>
           </aside>
         )}
+
         {viewing && (
           <div
             className="modal-backdrop"
@@ -1389,21 +2225,24 @@ function MenuManagement({ menu, setMenu, setStock, notify }) {
             >
               <div className="panel-head">
                 <h2>Product details</h2>
+
                 <button className="icon-btn" onClick={() => setViewing(null)}>
                   <Icon name="close" />
                 </button>
               </div>
+
               <img src={photoFor(viewing)} alt={viewing.name} />
               <h3>{viewing.name}</h3>
+
               <p>
                 {viewing.category} · {peso(viewing.price)}
               </p>
-              <p>
-                Status: {viewing.status}
-              </p>
+
+              <p>Status: {viewing.status}</p>
             </section>
           </div>
         )}
+
         {deleting && (
           <div className="modal-backdrop">
             <section
@@ -1411,11 +2250,14 @@ function MenuManagement({ menu, setMenu, setStock, notify }) {
               role="dialog"
               aria-modal="true"
             >
-              <h2>Delete product?</h2>
+              <h2>Deactivate product?</h2>
+
               <p>
-                Are you sure you want to delete {deleting.name}? This action
-                cannot be undone.
+                Are you sure you want to deactivate {deleting.name}? It will no
+                longer be available for new orders. Existing order history will
+                be preserved.
               </p>
+
               <div className="edit-actions">
                 <button
                   className="secondary-btn"
@@ -1423,23 +2265,19 @@ function MenuManagement({ menu, setMenu, setStock, notify }) {
                 >
                   Cancel
                 </button>
-                <button
-                  className="primary-btn danger-btn"
-                  onClick={() => {
-                    setMenu((old) => old.filter((x) => x.id !== deleting.id));
-                    notify("Product deleted.", "ok");
-                    setDeleting(null);
-                  }}
-                >
-                  Delete
+
+                <button className="primary-btn danger-btn" onClick={deactivate}>
+                  Deactivate
                 </button>
               </div>
             </section>
           </div>
         )}
       </div>
+
       <div className="tip-card menu-tip">
         <Icon name="alert" />
+
         <div>
           <b>Tip: Keep your catalog fresh</b>
           <p>
@@ -1456,60 +2294,276 @@ function Inventory({ stock, setStock, notify }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("All status");
   const [viewing, setViewing] = useState(null);
+  const [editing, setEditing] = useState(null);
   const [deleting, setDeleting] = useState(null);
+  const [saving, setSaving] = useState(false);
+
+  const emptyForm = {
+    name: "",
+    category: "Other",
+    unit: "pcs",
+    reorderLevel: 0,
+  };
+
+  const [form, setForm] = useState(emptyForm);
+
   const [adjust, setAdjust] = useState({
     mode: "Stock in",
     product: "",
     quantity: 1,
     note: "",
   });
-  const stateOf = (x) =>
-    x.stock === 0
-      ? "Out of stock"
-      : x.stock <= x.threshold
-        ? "Low stock"
-        : "Available";
-  const rows = stock.filter(
-    (x) =>
-      x.name.toLowerCase().includes(query.toLowerCase()) &&
-      (filter === "All status" || stateOf(x) === filter),
-  );
-  const update = () => {
-    const amount = Math.max(1, Number(adjust.quantity) || 1);
+
+  const mapInventory = (item) => ({
+    id: String(item.id),
+    name: item.name,
+    category: item.category || "Other",
+    unit: item.unit,
+    stock: Number(item.stock_quantity || 0),
+    threshold: Number(item.reorder_level || 0),
+    isActive: item.is_active,
+  });
+
+  const loadInventory = async () => {
+    try {
+      const data = await api("/inventory");
+      setStock(data.map(mapInventory));
+    } catch (error) {
+      notify(error.message, "error");
+    }
+  };
+
+  useEffect(() => {
+    loadInventory();
+  }, []);
+
+  const stateOf = (item) =>
+    item.isActive === false
+      ? "Inactive"
+      : item.stock === 0
+        ? "Out of stock"
+        : item.stock <= item.threshold
+          ? "Low stock"
+          : "Available";
+
+  const rows = stock.filter((item) => {
+    const matchesQuery = item.name.toLowerCase().includes(query.toLowerCase());
+
+    const matchesStatus =
+      filter === "All status" ||
+      stateOf(item) === filter ||
+      (filter === "Inactive" && item.isActive === false);
+
+    return (
+      matchesQuery &&
+      matchesStatus &&
+      (filter === "Inactive"
+        ? item.isActive === false
+        : item.isActive !== false)
+    );
+  });
+
+  const available = stock.filter(
+    (item) => item.isActive !== false && stateOf(item) === "Available",
+  ).length;
+
+  const low = stock.filter(
+    (item) => item.isActive !== false && stateOf(item) === "Low stock",
+  ).length;
+
+  const out = stock.filter(
+    (item) => item.isActive !== false && stateOf(item) === "Out of stock",
+  ).length;
+
+  const openNewItem = () => {
+    setEditing("new");
+    setForm(emptyForm);
+  };
+
+  const openEditItem = (item) => {
+    setEditing(item);
+    setForm({
+      name: item.name,
+      category: item.category,
+      unit: item.unit,
+      reorderLevel: item.threshold,
+    });
+  };
+
+  const saveItem = async () => {
+    if (!form.name.trim() || !form.unit.trim()) {
+      notify("Enter an item name and unit.", "error");
+      return;
+    }
+
+    const reorderLevel = Number(form.reorderLevel);
+
+    if (!Number.isFinite(reorderLevel) || reorderLevel < 0) {
+      notify("Enter a valid reorder level.", "error");
+      return;
+    }
+
+    setSaving(true);
+
+    try {
+      const body = {
+        name: form.name.trim(),
+        category: form.category.trim() || "Other",
+        unit: form.unit.trim(),
+        reorderLevel,
+      };
+
+      if (editing === "new") {
+        await api("/inventory", {
+          method: "POST",
+          body,
+        });
+
+        notify("Inventory item created. Initial stock is zero.", "ok");
+      } else {
+        await api(`/inventory/${editing.id}`, {
+          method: "PATCH",
+          body,
+        });
+
+        notify("Inventory item updated.", "ok");
+      }
+
+      setEditing(null);
+      setForm(emptyForm);
+      await loadInventory();
+    } catch (error) {
+      notify(error.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const updateStock = async () => {
     if (!adjust.product) {
       notify("Choose an inventory item first.", "error");
       return;
     }
-    setStock((old) =>
-      old.map((x) =>
-        x.id === Number(adjust.product)
-          ? {
-              ...x,
-              stock: Math.max(
-                0,
-                x.stock + (adjust.mode === "Stock in" ? amount : -amount),
-              ),
-            }
-          : x,
-      ),
+
+    const amount = Number(adjust.quantity);
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      notify("Enter a quantity greater than zero.", "error");
+      return;
+    }
+
+    const selected = stock.find(
+      (item) => String(item.id) === String(adjust.product),
     );
-    notify("Inventory updated.", "ok");
-    setAdjust({ ...adjust, quantity: 1, note: "" });
+
+    if (!selected) {
+      notify("Inventory item not found.", "error");
+      return;
+    }
+
+    setSaving(true);
+
+    try {
+      if (adjust.mode === "Stock in") {
+        await api(`/inventory/${adjust.product}/restock`, {
+          method: "POST",
+          body: {
+            quantity: amount,
+            notes: adjust.note.trim(),
+          },
+        });
+
+        notify("Stock received and transaction recorded.", "ok");
+      } else {
+        const transactionType =
+          adjust.mode === "Waste" ? "WASTE" : "ADJUSTMENT";
+
+        await api(`/inventory/${adjust.product}/adjustment`, {
+          method: "POST",
+          body: {
+            transactionType,
+            quantity: amount,
+            notes: adjust.note.trim(),
+          },
+        });
+
+        notify(
+          adjust.mode === "Waste"
+            ? "Waste recorded successfully."
+            : "Stock adjustment recorded successfully.",
+          "ok",
+        );
+      }
+
+      setAdjust({
+        ...adjust,
+        quantity: 1,
+        note: "",
+      });
+
+      await loadInventory();
+    } catch (error) {
+      notify(error.message, "error");
+    } finally {
+      setSaving(false);
+    }
   };
-  const available = stock.filter((x) => stateOf(x) === "Available").length,
-    low = stock.filter((x) => stateOf(x) === "Low stock").length,
-    out = stock.filter((x) => stateOf(x) === "Out of stock").length;
+
+  const deactivate = async (item) => {
+    setSaving(true);
+
+    try {
+      await api(`/inventory/${item.id}`, {
+        method: "PATCH",
+        body: {
+          isActive: false,
+        },
+      });
+
+      notify("Inventory item deactivated.", "ok");
+
+      setDeleting(null);
+      await loadInventory();
+    } catch (error) {
+      notify(error.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const activate = async (item) => {
+    setSaving(true);
+
+    try {
+      await api(`/inventory/${item.id}`, {
+        method: "PATCH",
+        body: {
+          isActive: true,
+        },
+      });
+
+      notify("Inventory item reactivated.", "ok");
+
+      await loadInventory();
+    } catch (error) {
+      notify(error.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className="page-content">
       <PageTitle
         title="Ready for the next rush."
         subtitle="Track every pack, portion, and ingredient before it runs out."
       />
+
       <div className="inventory-stats">
         <Stat
           label="Tracked products"
-          value={stock.length}
-          hint="Items in inventory"
+          value={stock.filter((x) => x.isActive !== false).length}
+          hint="Active inventory items"
           icon="inventory"
         />
         <Stat
@@ -1526,8 +2580,16 @@ function Inventory({ stock, setStock, notify }) {
           icon="close"
         />
       </div>
+
       <div className="management-layout inventory-layout">
         <section className="panel catalog-panel">
+          <div className="panel-head">
+            <h2>Inventory items</h2>
+            <button className="primary-btn" onClick={openNewItem}>
+              <Icon name="plus" /> Add item
+            </button>
+          </div>
+
           <div className="catalog-toolbar">
             <label className="field-search">
               <Icon name="search" />
@@ -1537,6 +2599,7 @@ function Inventory({ stock, setStock, notify }) {
                 onChange={(e) => setQuery(e.target.value)}
               />
             </label>
+
             <Dropdown
               value={filter}
               options={[
@@ -1544,10 +2607,122 @@ function Inventory({ stock, setStock, notify }) {
                 "Available",
                 "Low stock",
                 "Out of stock",
+                "Inactive",
               ]}
               onChange={setFilter}
             />
           </div>
+
+          {editing && (
+            <div
+              className="modal-backdrop"
+              role="presentation"
+              onClick={() => !saving && setEditing(null)}
+            >
+              <section
+                className="panel inventory-edit-modal"
+                role="dialog"
+                aria-modal="true"
+                aria-label={
+                  editing === "new"
+                    ? "Add inventory item"
+                    : "Edit inventory item"
+                }
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="panel-head">
+                  <h2>
+                    {editing === "new"
+                      ? "Add inventory item"
+                      : "Edit inventory item"}
+                  </h2>
+
+                  <button
+                    className="icon-btn"
+                    onClick={() => setEditing(null)}
+                    disabled={saving}
+                  >
+                    <Icon name="close" />
+                  </button>
+                </div>
+
+                <label>
+                  Item name
+                  <input
+                    value={form.name}
+                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                    placeholder="e.g. Ramen noodles"
+                  />
+                </label>
+
+                <label>
+                  Category
+                  <Dropdown
+                    value={form.category}
+                    options={["Noodles", "Toppings", "K-Food", "Drinks"]}
+                    onChange={(value) => setForm({ ...form, category: value })}
+                    placeholder="Select category"
+                  />
+                </label>
+
+                <label>
+                  Unit
+                  <Dropdown
+                    value={form.unit}
+                    options={[
+                      { label: "Pieces (pcs)", value: "pcs" },
+                      { label: "Pack", value: "pack" },
+                      { label: "Bottle", value: "bottle" },
+                      { label: "Can", value: "can" },
+                      { label: "Box", value: "box" },
+                      { label: "Bag", value: "bag" },
+                      { label: "Kilogram (kg)", value: "kg" },
+                      { label: "Gram (g)", value: "g" },
+                      { label: "Liter (L)", value: "L" },
+                      { label: "Milliliter (ml)", value: "ml" },
+                    ]}
+                    onChange={(value) => setForm({ ...form, unit: value })}
+                    placeholder="Select unit"
+                  />
+                </label>
+
+                <label>
+                  Reorder level
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.001"
+                    value={form.reorderLevel}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        reorderLevel: e.target.value,
+                      })
+                    }
+                  />
+                </label>
+
+                <div className="edit-actions">
+                  <button
+                    className="secondary-btn"
+                    onClick={() => setEditing(null)}
+                    disabled={saving}
+                  >
+                    Cancel
+                  </button>
+
+                  <button
+                    className="primary-btn"
+                    onClick={saveItem}
+                    disabled={saving}
+                  >
+                    {saving ? "Saving..." : "Save item"}
+                  </button>
+                </div>
+              </section>
+            </div>
+          )}
+
           <div className="table-wrap">
             <table>
               <thead>
@@ -1560,64 +2735,89 @@ function Inventory({ stock, setStock, notify }) {
                   <th>ACTION</th>
                 </tr>
               </thead>
+
               <tbody>
-                {rows.map((x) => (
-                  <tr key={x.id}>
+                {rows.map((item) => (
+                  <tr key={item.id}>
                     <td>
-                      <b>{x.name}</b>
-                      <small className="cell-sub">{x.category}</small>
+                      <b>{item.name}</b>
+                      <small className="cell-sub">{item.category}</small>
                     </td>
+
                     <td
                       className={
-                        stateOf(x) !== "Available" ? "stock-warning" : ""
+                        stateOf(item) !== "Available" ? "stock-warning" : ""
                       }
                     >
-                      <b>{x.stock}</b>
+                      <b>{item.stock}</b>
                     </td>
-                    <td>{x.unit}</td>
-                    <td>{x.threshold}</td>
+
+                    <td>{item.unit}</td>
+                    <td>{item.threshold}</td>
+
                     <td>
                       <span
-                        className={`stock-status ${stateOf(x).toLowerCase().replaceAll(" ", "-")}`}
+                        className={`stock-status ${stateOf(item)
+                          .toLowerCase()
+                          .replaceAll(" ", "-")}`}
                       >
-                        {stateOf(x)}
+                        {stateOf(item)}
                       </span>
                     </td>
+
                     <td>
                       <div className="row-actions">
                         <button
                           className="table-action"
-                          onClick={() => setViewing(x)}
-                          aria-label={`View ${x.name}`}
+                          onClick={() => setViewing(item)}
                           title="View"
                         >
                           <Icon name="view" size={16} />
                         </button>
+
                         <button
                           className="table-action"
-                          onClick={() =>
-                            setAdjust({ ...adjust, product: String(x.id) })
-                          }
-                          aria-label={`Edit ${x.name}`}
+                          onClick={() => openEditItem(item)}
                           title="Edit"
                         >
                           <Icon name="edit" size={16} />
                         </button>
-                        <button
-                          className="table-action danger-action"
-                          onClick={() => setDeleting(x)}
-                          aria-label={`Delete ${x.name}`}
-                          title="Delete"
-                        >
-                          <Icon name="trash" size={16} />
-                        </button>
+
+                        {item.isActive === false ? (
+                          <button
+                            className="table-action"
+                            onClick={() => activate(item)}
+                            disabled={saving}
+                            aria-label={`Reactivate ${item.name}`}
+                            title="Reactivate"
+                          >
+                            <Icon name="check" size={16} />
+                          </button>
+                        ) : (
+                          <button
+                            className="table-action danger-action"
+                            onClick={() => setDeleting(item)}
+                            disabled={saving}
+                            aria-label={`Deactivate ${item.name}`}
+                            title="Deactivate"
+                          >
+                            <Icon name="trash" size={16} />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
                 ))}
+
+                {rows.length === 0 && (
+                  <tr>
+                    <td colSpan="6">No inventory items found.</td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
+
           {viewing && (
             <div
               className="modal-backdrop"
@@ -1632,115 +2832,856 @@ function Inventory({ stock, setStock, notify }) {
               >
                 <div className="panel-head">
                   <h2>Inventory details</h2>
+
                   <button className="icon-btn" onClick={() => setViewing(null)}>
                     <Icon name="close" />
                   </button>
                 </div>
+
                 <h3>{viewing.name}</h3>
                 <p>{viewing.category}</p>
+
                 <p>
                   On hand: {viewing.stock} {viewing.unit}
                 </p>
+
                 <p>Reorder level: {viewing.threshold}</p>
                 <p>Status: {stateOf(viewing)}</p>
+                <p>Active: {viewing.isActive ? "Yes" : "No"}</p>
               </section>
             </div>
           )}
+
           {deleting && (
-            <div className="modal-backdrop">
+            <div
+              className="modal-backdrop"
+              role="presentation"
+              onClick={() => !saving && setDeleting(null)}
+            >
               <section
                 className="panel confirm-modal"
                 role="dialog"
                 aria-modal="true"
+                onClick={(e) => e.stopPropagation()}
               >
-                <h2>Delete inventory item?</h2>
-                <p>Are you sure you want to delete {deleting.name}?</p>
+                <div className="panel-head">
+                  <h2>Deactivate inventory item?</h2>
+
+                  <button
+                    className="icon-btn"
+                    onClick={() => setDeleting(null)}
+                    disabled={saving}
+                  >
+                    <Icon name="close" />
+                  </button>
+                </div>
+
+                <p>
+                  Are you sure you want to deactivate{" "}
+                  <strong>{deleting.name}</strong>?
+                </p>
+
+                <p>
+                  This item will no longer be active, but its inventory history
+                  will be preserved.
+                </p>
+
                 <div className="edit-actions">
                   <button
                     className="secondary-btn"
                     onClick={() => setDeleting(null)}
+                    disabled={saving}
                   >
                     Cancel
                   </button>
+
                   <button
-                    className="primary-btn danger-btn"
-                    onClick={() => {
-                      setStock((old) =>
-                        old.filter((x) => x.id !== deleting.id),
-                      );
-                      notify("Inventory item deleted.", "ok");
-                      setDeleting(null);
-                    }}
+                    className="danger-btn"
+                    onClick={() => deactivate(deleting)}
+                    disabled={saving}
                   >
-                    Delete
+                    {saving ? "Deactivating..." : "Deactivate"}
                   </button>
                 </div>
               </section>
             </div>
           )}
         </section>
-        <aside className="panel edit-panel stock-editor">
-          <div className="panel-head">
-            <h2>Update stock</h2>
-          </div>
-          <div className="segmented">
-            {["Stock in", "Stock out"].map((x) => (
-              <button
-                className={adjust.mode === x ? "active" : ""}
-                onClick={() => setAdjust({ ...adjust, mode: x })}
-                key={x}
-              >
-                {x}
-              </button>
-            ))}
-          </div>
-          <label>
-            Product
-            <Dropdown
-              value={adjust.product}
-              placeholder="Select product"
-              options={stock.map((x) => ({
-                label: x.name,
-                value: String(x.id),
-              }))}
-              onChange={(v) => setAdjust({ ...adjust, product: v })}
-            />
-          </label>
-          <label>
-            Quantity to {adjust.mode.toLowerCase()}
-            <input
-              type="number"
-              min="1"
-              value={adjust.quantity}
-              onChange={(e) =>
-                setAdjust({ ...adjust, quantity: e.target.value })
-              }
-            />
-          </label>
-          <label>
-            Reason / note
-            <input
-              value={adjust.note}
-              onChange={(e) => setAdjust({ ...adjust, note: e.target.value })}
-              placeholder="e.g. Delivery received"
-            />
-          </label>
-          <button className="primary-btn full-btn" onClick={update}>
-            <Icon name="check" /> Confirm {adjust.mode.toLowerCase()}
-          </button>
-          <div className="tip-card">
-            <Icon name="alert" />
-            <div>
-              <b>Stock accuracy matters</b>
-              <p>
-                Record every delivery, usage, or adjustment to keep counts
-                reliable.
-              </p>
-            </div>
-          </div>
-        </aside>
+
+        <StockReceivingPanel
+          stock={stock}
+          onStockUpdated={loadInventory}
+          notify={notify}
+        />
       </div>
     </div>
+  );
+}
+
+function StockReceivingPanel({ stock, onStockUpdated, notify }) {
+  const [mode, setMode] = useState("Waste");
+  const [showActionModal, setShowActionModal] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const localToday = () => {
+    const date = new Date();
+    date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
+    return date.toISOString().slice(0, 10);
+  };
+
+  const newReceiptLine = () => ({
+    inventoryItemId: "",
+    quantityReceived: "1",
+    unitCost: "0.00",
+  });
+
+  const [receivedDate, setReceivedDate] = useState(localToday);
+  const [deliveryReference, setDeliveryReference] = useState("");
+  const [receiptNotes, setReceiptNotes] = useState("");
+  const [receiptLines, setReceiptLines] = useState([newReceiptLine()]);
+
+  const [adjustment, setAdjustment] = useState({
+    product: "",
+    quantity: "1",
+    note: "",
+  });
+
+  const [history, setHistory] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [receiptDetails, setReceiptDetails] = useState(null);
+
+  const activeItems = stock.filter((item) => item.isActive !== false);
+
+  const lineTotal = (line) => {
+    const quantity = Number(line.quantityReceived);
+    const cost = Number(line.unitCost);
+
+    if (
+      !Number.isFinite(quantity) ||
+      !Number.isFinite(cost) ||
+      quantity < 0 ||
+      cost < 0
+    ) {
+      return 0;
+    }
+
+    return Number((quantity * cost).toFixed(2));
+  };
+
+  const receiptTotal = receiptLines.reduce(
+    (total, line) => total + lineTotal(line),
+    0,
+  );
+
+  const changeReceiptLine = (index, field, value) => {
+    setReceiptLines((current) =>
+      current.map((line, lineIndex) =>
+        lineIndex === index ? { ...line, [field]: value } : line,
+      ),
+    );
+  };
+
+  const addReceiptLine = () => {
+    setReceiptLines((current) => [...current, newReceiptLine()]);
+  };
+
+  const removeReceiptLine = (index) => {
+    setReceiptLines((current) =>
+      current.filter((_, lineIndex) => lineIndex !== index),
+    );
+  };
+
+  const resetReceiptForm = () => {
+    setReceivedDate(localToday());
+    setDeliveryReference("");
+    setReceiptNotes("");
+    setReceiptLines([newReceiptLine()]);
+  };
+
+  // ==========================================
+  // RECEIVE STOCK
+  // ==========================================
+
+  const submitReceipt = async () => {
+    if (!receivedDate) {
+      notify("Choose the purchase date.", "error");
+      return;
+    }
+
+    if (receiptLines.length === 0) {
+      notify("Add at least one product.", "error");
+      return;
+    }
+
+    const selectedIds = receiptLines.map((line) => line.inventoryItemId);
+
+    if (selectedIds.some((id) => !id)) {
+      notify("Select a product for every receipt line.", "error");
+      return;
+    }
+
+    if (new Set(selectedIds).size !== selectedIds.length) {
+      notify(
+        "Each product should appear only once. Combine duplicate quantities.",
+        "error",
+      );
+      return;
+    }
+
+    for (const line of receiptLines) {
+      const quantity = Number(line.quantityReceived);
+      const cost = Number(line.unitCost);
+
+      if (!Number.isFinite(quantity) || quantity <= 0) {
+        notify("Enter a valid quantity for every product.", "error");
+        return;
+      }
+
+      if (!Number.isFinite(cost) || cost < 0) {
+        notify("Enter a valid purchase cost for every product.", "error");
+        return;
+      }
+
+      if (
+        Math.round(quantity * 1000) !== quantity * 1000 ||
+        Math.round(cost * 100) !== cost * 100
+      ) {
+        notify(
+          "Quantity allows 3 decimal places and unit cost allows 2.",
+          "error",
+        );
+        return;
+      }
+    }
+
+    setSaving(true);
+
+    try {
+      const body = {
+        receivedDate,
+        deliveryReference: deliveryReference.trim(),
+        notes: receiptNotes.trim(),
+        items: receiptLines.map((line) => ({
+          inventoryItemId: Number(line.inventoryItemId),
+          quantityReceived: Number(line.quantityReceived),
+          unitCost: Number(line.unitCost),
+        })),
+      };
+
+      const result = await api("/inventory/receipts", {
+        method: "POST",
+        body,
+      });
+
+      notify(`Stock receipt #${result.receipt.id} saved successfully.`, "ok");
+
+      resetReceiptForm();
+      await onStockUpdated();
+
+      setShowActionModal(false);
+      setMode("Waste");
+    } catch (error) {
+      notify(error.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // ==========================================
+  // LOAD RECEIPT HISTORY
+  // ==========================================
+
+  useEffect(() => {
+    if (!showActionModal || mode !== "History" || receiptDetails) {
+      return;
+    }
+
+    let active = true;
+
+    const loadHistory = async () => {
+      setHistoryLoading(true);
+
+      try {
+        const data = await api("/inventory/receipts?limit=50");
+
+        if (active) {
+          setHistory(data.receipts || []);
+        }
+      } catch (error) {
+        if (active) {
+          notify(error.message, "error");
+        }
+      } finally {
+        if (active) {
+          setHistoryLoading(false);
+        }
+      }
+    };
+
+    loadHistory();
+
+    return () => {
+      active = false;
+    };
+  }, [mode, receiptDetails, showActionModal, notify]);
+
+  // ==========================================
+  // VIEW RECEIPT DETAILS
+  // ==========================================
+
+  const viewReceipt = async (id) => {
+    setSaving(true);
+
+    try {
+      const data = await api(`/inventory/receipts/${id}`);
+      setReceiptDetails(data.receipt);
+    } catch (error) {
+      notify(error.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // ==========================================
+  // WASTE AND ADJUSTMENT
+  // ==========================================
+
+  const submitAdjustment = async (transactionType) => {
+    if (!adjustment.product) {
+      notify("Choose an inventory item first.", "error");
+      return;
+    }
+
+    const quantity = Number(adjustment.quantity);
+
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      notify("Enter a quantity greater than zero.", "error");
+      return;
+    }
+
+    setSaving(true);
+
+    try {
+      await api(`/inventory/${adjustment.product}/adjustment`, {
+        method: "POST",
+        body: {
+          transactionType,
+          quantity,
+          notes: adjustment.note.trim(),
+        },
+      });
+
+      notify(
+        transactionType === "WASTE"
+          ? "Waste recorded successfully."
+          : "Stock adjustment recorded successfully.",
+        "ok",
+      );
+
+      setAdjustment({
+        ...adjustment,
+        quantity: "1",
+        note: "",
+      });
+
+      await onStockUpdated();
+
+      setShowActionModal(false);
+    } catch (error) {
+      notify(error.message, "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const formatDate = (value) => {
+    if (!value) return "—";
+
+    return new Date(value).toLocaleString("en-PH", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+  };
+
+  const modes = ["Receive Stock", "Waste", "Adjustment", "History"];
+
+  // ==========================================
+  // MAIN STOCK MANAGEMENT PANEL
+  // ==========================================
+
+  return (
+    <aside className="panel edit-panel stock-editor">
+      <div className="panel-head">
+        <h2>Stock Management</h2>
+      </div>
+
+      <div className="segmented">
+        {modes.map((item) => (
+          <button
+            type="button"
+            className={showActionModal && mode === item ? "active" : ""}
+            onClick={() => {
+              setReceiptDetails(null);
+              setMode(item);
+              setShowActionModal(true);
+            }}
+            key={item}
+            disabled={saving}
+          >
+            {item}
+          </button>
+        ))}
+      </div>
+
+      {/* =====================================
+          SHARED CENTERED POPUP
+      ====================================== */}
+
+      {showActionModal && (
+        <div
+          className="modal-backdrop receipt-modal-backdrop"
+          role="presentation"
+          onClick={() => {
+            if (!saving) {
+              setShowActionModal(false);
+            }
+          }}
+        >
+          <section
+            className="panel receive-stock-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="stock-management-modal-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* POPUP HEADER */}
+
+            <div className="panel-head">
+              <h2 id="stock-management-modal-title">
+                {receiptDetails
+                  ? `Receipt #${receiptDetails.id}`
+                  : mode === "History"
+                    ? "Receipt History"
+                    : mode}
+              </h2>
+
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setShowActionModal(false)}
+                disabled={saving}
+                aria-label="Close stock management popup"
+              >
+                <Icon name="close" />
+              </button>
+            </div>
+
+            {/* SCROLLABLE POPUP CONTENT */}
+
+            <div className="receipt-modal-body">
+              {/* =====================================
+                  RECEIVE STOCK
+              ====================================== */}
+
+              {mode === "Receive Stock" && (
+                <div className="receiving-panel">
+                  <p className="receipt-muted">
+                    Record products purchased for the store. Stock will update
+                    automatically after saving.
+                  </p>
+
+                  <label>
+                    Purchase date
+                    <input
+                      type="date"
+                      value={receivedDate}
+                      onChange={(e) => setReceivedDate(e.target.value)}
+                      disabled={saving}
+                      required
+                    />
+                  </label>
+
+                  <label>
+                    Purchase reference (optional)
+                    <input
+                      value={deliveryReference}
+                      onChange={(e) => setDeliveryReference(e.target.value)}
+                      maxLength={100}
+                      placeholder="e.g. Receipt number"
+                      disabled={saving}
+                    />
+                  </label>
+
+                  <div className="receipt-section-heading">
+                    <strong>Purchased products</strong>
+                    <span>{receiptLines.length} item line(s)</span>
+                  </div>
+
+                  <div className="receipt-lines">
+                    {receiptLines.map((line, index) => {
+                      const alreadySelected = receiptLines
+                        .filter((_, otherIndex) => otherIndex !== index)
+                        .map((other) => other.inventoryItemId)
+                        .filter(Boolean);
+
+                      const productOptions = activeItems
+                        .filter(
+                          (item) => !alreadySelected.includes(String(item.id)),
+                        )
+                        .map((item) => ({
+                          label: `${item.name} (${item.unit})`,
+                          value: String(item.id),
+                        }));
+
+                      return (
+                        <div className="receipt-line" key={index}>
+                          <div className="receipt-line-head">
+                            <strong>Product {index + 1}</strong>
+
+                            {receiptLines.length > 1 && (
+                              <button
+                                type="button"
+                                className="table-action danger-action"
+                                onClick={() => removeReceiptLine(index)}
+                                disabled={saving}
+                                title="Remove product"
+                              >
+                                <Icon name="trash" size={15} />
+                              </button>
+                            )}
+                          </div>
+
+                          <label>
+                            Product
+                            <Dropdown
+                              value={line.inventoryItemId}
+                              placeholder="Select inventory item"
+                              options={productOptions}
+                              onChange={(value) =>
+                                changeReceiptLine(
+                                  index,
+                                  "inventoryItemId",
+                                  value,
+                                )
+                              }
+                            />
+                          </label>
+
+                          <div className="receipt-line-fields">
+                            <label>
+                              Quantity
+                              <input
+                                type="number"
+                                min="0.001"
+                                step="0.001"
+                                value={line.quantityReceived}
+                                onChange={(e) =>
+                                  changeReceiptLine(
+                                    index,
+                                    "quantityReceived",
+                                    e.target.value,
+                                  )
+                                }
+                                disabled={saving}
+                              />
+                            </label>
+
+                            <label>
+                              Unit cost (₱)
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                value={line.unitCost}
+                                onChange={(e) =>
+                                  changeReceiptLine(
+                                    index,
+                                    "unitCost",
+                                    e.target.value,
+                                  )
+                                }
+                                disabled={saving}
+                              />
+                            </label>
+                          </div>
+
+                          <div className="receipt-line-total">
+                            <span>Line total</span>
+                            <strong>{peso(lineTotal(line))}</strong>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    className="secondary-btn full-btn"
+                    onClick={addReceiptLine}
+                    disabled={
+                      saving ||
+                      receiptLines.length >= 100 ||
+                      activeItems.length <= receiptLines.length
+                    }
+                  >
+                    <Icon name="plus" /> Add another product
+                  </button>
+
+                  <label>
+                    Notes (optional)
+                    <textarea
+                      className="receipt-notes"
+                      value={receiptNotes}
+                      onChange={(e) => setReceiptNotes(e.target.value)}
+                      maxLength={2000}
+                      placeholder="e.g. Purchased from supermarket"
+                      disabled={saving}
+                    />
+                  </label>
+
+                  <div className="receipt-total">
+                    <span>Total purchase cost</span>
+                    <strong>{peso(receiptTotal)}</strong>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="primary-btn full-btn"
+                    onClick={submitReceipt}
+                    disabled={saving || activeItems.length === 0}
+                  >
+                    <Icon name="check" />
+                    {saving ? "Saving receipt..." : "Confirm stock receipt"}
+                  </button>
+
+                  {activeItems.length === 0 && (
+                    <p className="receipt-muted">
+                      Add or reactivate an inventory item before receiving
+                      stock.
+                    </p>
+                  )}
+
+                  <div className="tip-card">
+                    <Icon name="alert" />
+                    <div>
+                      <b>Stock accuracy matters</b>
+                      <p>
+                        All products in this receipt are saved together. If one
+                        product fails, the entire receipt is rolled back.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* =====================================
+                  WASTE AND ADJUSTMENT
+              ====================================== */}
+
+              {(mode === "Waste" || mode === "Adjustment") && (
+                <div className="receiving-panel">
+                  <p className="receipt-muted">
+                    {mode === "Waste"
+                      ? "Record products lost through spoilage, damage, or other waste."
+                      : "Record a manual stock reduction."}
+                  </p>
+
+                  <label>
+                    Product
+                    <Dropdown
+                      value={adjustment.product}
+                      placeholder="Select product"
+                      options={activeItems.map((item) => ({
+                        label: item.name,
+                        value: String(item.id),
+                      }))}
+                      onChange={(value) =>
+                        setAdjustment({
+                          ...adjustment,
+                          product: value,
+                        })
+                      }
+                    />
+                  </label>
+
+                  <label>
+                    Quantity
+                    <input
+                      type="number"
+                      min="0.001"
+                      step="0.001"
+                      value={adjustment.quantity}
+                      onChange={(e) =>
+                        setAdjustment({
+                          ...adjustment,
+                          quantity: e.target.value,
+                        })
+                      }
+                      disabled={saving}
+                    />
+                  </label>
+
+                  <label>
+                    Reason / note
+                    <input
+                      value={adjustment.note}
+                      onChange={(e) =>
+                        setAdjustment({
+                          ...adjustment,
+                          note: e.target.value,
+                        })
+                      }
+                      placeholder={
+                        mode === "Waste"
+                          ? "e.g. Damaged packaging"
+                          : "e.g. Physical stock count"
+                      }
+                      disabled={saving}
+                    />
+                  </label>
+
+                  {mode === "Adjustment" && (
+                    <p className="receipt-muted">
+                      This existing adjustment operation deducts stock. Positive
+                      stock corrections will be added in the stock-adjustment
+                      phase.
+                    </p>
+                  )}
+
+                  <button
+                    type="button"
+                    className="primary-btn full-btn"
+                    onClick={() =>
+                      submitAdjustment(
+                        mode === "Waste" ? "WASTE" : "ADJUSTMENT",
+                      )
+                    }
+                    disabled={saving}
+                  >
+                    <Icon name="check" />
+                    {saving ? "Saving..." : `Confirm ${mode.toLowerCase()}`}
+                  </button>
+                </div>
+              )}
+
+              {/* =====================================
+                  RECEIPT HISTORY
+              ====================================== */}
+
+              {mode === "History" && !receiptDetails && (
+                <div className="receiving-panel">
+                  {historyLoading ? (
+                    <p className="receipt-muted">Loading receipts...</p>
+                  ) : history.length === 0 ? (
+                    <p className="receipt-muted">
+                      No stock receipts have been recorded yet.
+                    </p>
+                  ) : (
+                    <div className="receipt-history-list">
+                      {history.map((receipt) => (
+                        <div className="receipt-history-item" key={receipt.id}>
+                          <div className="receipt-history-head">
+                            <strong>Receipt #{receipt.id}</strong>
+                            <strong>{peso(receipt.total_cost)}</strong>
+                          </div>
+
+                          <span>{formatDate(receipt.received_date)}</span>
+
+                          <span>{receipt.item_count} product line(s)</span>
+
+                          {receipt.delivery_reference && (
+                            <span>Reference: {receipt.delivery_reference}</span>
+                          )}
+
+                          <button
+                            type="button"
+                            className="secondary-btn full-btn"
+                            onClick={() => viewReceipt(receipt.id)}
+                            disabled={saving}
+                          >
+                            View receipt
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <p className="receipt-muted">
+                    Showing the latest 50 stock receipts.
+                  </p>
+                </div>
+              )}
+
+              {/* =====================================
+                  RECEIPT DETAILS
+              ====================================== */}
+
+              {mode === "History" && receiptDetails && (
+                <div className="receiving-panel">
+                  <button
+                    type="button"
+                    className="secondary-btn"
+                    onClick={() => setReceiptDetails(null)}
+                    disabled={saving}
+                  >
+                    <Icon name="arrow-left" /> Back to history
+                  </button>
+
+                  <div className="receipt-detail-block">
+                    <strong>Received date</strong>
+                    <span>{formatDate(receiptDetails.received_date)}</span>
+                  </div>
+
+                  {receiptDetails.delivery_reference && (
+                    <div className="receipt-detail-block">
+                      <strong>Purchase reference</strong>
+                      <span>{receiptDetails.delivery_reference}</span>
+                    </div>
+                  )}
+
+                  {receiptDetails.notes && (
+                    <div className="receipt-detail-block">
+                      <strong>Notes</strong>
+                      <span>{receiptDetails.notes}</span>
+                    </div>
+                  )}
+
+                  <strong>Purchased products</strong>
+
+                  <div className="receipt-history-list">
+                    {receiptDetails.items.map((item) => (
+                      <div className="receipt-history-item" key={item.id}>
+                        <strong>{item.inventory_item_name}</strong>
+
+                        <span>
+                          Quantity: {Number(item.quantity_received)} {item.unit}
+                        </span>
+
+                        <span>Unit cost: {peso(item.unit_cost)}</span>
+
+                        <span>Line total: {peso(item.line_total)}</span>
+
+                        <span>
+                          Movement:{" "}
+                          {item.transaction_id
+                            ? `#${item.transaction_id}`
+                            : "Not linked"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="receipt-total">
+                    <span>Total purchase cost</span>
+                    <strong>{peso(receiptDetails.total_cost)}</strong>
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      )}
+    </aside>
   );
 }
 
@@ -1763,6 +3704,199 @@ function orderDateKey(order) {
   if (typeof raw === "string" && /^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
   const parsed = new Date(raw);
   return Number.isNaN(parsed.getTime()) ? "" : localDateKey(parsed);
+}
+
+function CustomDatePicker({ label, value, onChange, min, max }) {
+  const [open, setOpen] = useState(false);
+
+  const parseDate = (date) => {
+    if (!date) return new Date();
+    const [year, month, day] = date.split("-").map(Number);
+    return new Date(year, month - 1, day);
+  };
+
+  const formatDate = (date) => {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  };
+
+  const today = localDateKey();
+  const selectedDate = value ? parseDate(value) : null;
+
+  const [viewDate, setViewDate] = useState(parseDate(value || today));
+
+  const year = viewDate.getFullYear();
+  const month = viewDate.getMonth();
+  const firstDay = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+
+  const minDate = min ? parseDate(min) : null;
+  const maxDate = max ? parseDate(max) : null;
+
+  const monthLabel = viewDate.toLocaleDateString("en-PH", {
+    month: "long",
+    year: "numeric",
+  });
+
+  const previousMonth = () => {
+    setViewDate(new Date(year, month - 1, 1));
+  };
+
+  const nextMonth = () => {
+    setViewDate(new Date(year, month + 1, 1));
+  };
+
+  const previousDisabled = minDate && new Date(year, month, 0) < minDate;
+
+  const nextDisabled = maxDate && new Date(year, month + 1, 1) > maxDate;
+
+  const chooseDate = (day) => {
+    const date = new Date(year, month, day);
+    const dateKey = formatDate(date);
+
+    if (min && dateKey < min) return;
+    if (max && dateKey > max) return;
+
+    onChange(dateKey);
+    setOpen(false);
+  };
+
+  const chooseToday = () => {
+    if (min && today < min) return;
+    if (max && today > max) return;
+
+    onChange(today);
+    setViewDate(parseDate(today));
+    setOpen(false);
+  };
+
+  return (
+    <div className="custom-date-picker">
+      <button
+        type="button"
+        className={`custom-date-trigger ${open ? "active" : ""}`}
+        aria-label={label}
+        aria-expanded={open}
+        onClick={() => {
+          setViewDate(parseDate(value || today));
+          setOpen(!open);
+        }}
+      >
+        <Icon name="calendar" size={16} />
+        <span>
+          {value
+            ? parseDate(value).toLocaleDateString("en-PH", {
+                month: "short",
+                day: "numeric",
+                year: "numeric",
+              })
+            : label}
+        </span>
+        <Icon name="chevron-down" size={15} />
+      </button>
+
+      {open && (
+        <>
+          <button
+            type="button"
+            className="calendar-dismiss"
+            aria-label="Close calendar"
+            onClick={() => setOpen(false)}
+          />
+
+          <div className="custom-calendar">
+            <div className="calendar-heading">
+              <strong>{monthLabel}</strong>
+
+              <div className="calendar-navigation">
+                <button
+                  type="button"
+                  onClick={previousMonth}
+                  disabled={!!previousDisabled}
+                  aria-label="Previous month"
+                >
+                  <Icon name="chevron-left" size={18} />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={nextMonth}
+                  disabled={!!nextDisabled}
+                  aria-label="Next month"
+                >
+                  <Icon name="chevron-right" size={18} />
+                </button>
+              </div>
+            </div>
+
+            <div className="calendar-weekdays">
+              {["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((day) => (
+                <span key={day}>{day}</span>
+              ))}
+            </div>
+
+            <div className="calendar-days">
+              {Array.from({ length: firstDay }, (_, index) => (
+                <span className="calendar-empty" key={`empty-${index}`} />
+              ))}
+
+              {Array.from({ length: daysInMonth }, (_, index) => {
+                const day = index + 1;
+                const dateKey = formatDate(new Date(year, month, day));
+
+                const disabled =
+                  (min && dateKey < min) || (max && dateKey > max);
+
+                const selected = value === dateKey;
+                const isToday = today === dateKey;
+
+                return (
+                  <button
+                    type="button"
+                    key={day}
+                    disabled={!!disabled}
+                    className={[
+                      selected ? "selected" : "",
+                      isToday ? "today" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                    onClick={() => chooseDate(day)}
+                  >
+                    {day}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="calendar-footer">
+              <button
+                type="button"
+                className="calendar-clear"
+                onClick={() => {
+                  onChange("");
+                  setOpen(false);
+                }}
+              >
+                Clear
+              </button>
+
+              <button
+                type="button"
+                className="calendar-today"
+                disabled={(!!min && today < min) || (!!max && today > max)}
+                onClick={chooseToday}
+              >
+                Today
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
 
 function SalesHistory({ orders = [] }) {
@@ -1854,7 +3988,10 @@ function SalesHistory({ orders = [] }) {
       items.forEach((item) => {
         const name = item.name || item.product_name || "Menu item";
         const qty = Number(item.qty || item.quantity || 0);
-        const sales = Number(item.price || item.unit_price || 0) * qty;
+        const sales = Number(
+          item.lineTotal ??
+            (item.unitPrice ?? item.price ?? item.unit_price ?? 0) * qty,
+        );
         const current = totals.get(name) || { name, qty: 0, sales: 0 };
         current.qty += qty;
         current.sales += sales;
@@ -1933,23 +4070,25 @@ function SalesHistory({ orders = [] }) {
             </button>
           ))}
         </div>
+
         <div className="date-filter">
-          <input
-            aria-label="Start date"
-            type="date"
+          <CustomDatePicker
+            label="Start date"
             value={start}
             max={today}
-            onChange={(e) => setStart(e.target.value)}
+            onChange={setStart}
           />
+
           <span>to</span>
-          <input
-            aria-label="End date"
-            type="date"
+
+          <CustomDatePicker
+            label="End date"
             value={end}
             min={start || undefined}
             max={today}
-            onChange={(e) => setEnd(e.target.value)}
+            onChange={setEnd}
           />
+
           <button className="primary-btn" onClick={applyDateRange}>
             Apply
           </button>
@@ -2323,42 +4462,79 @@ function AccountDetails({ user, notify, avatar, setAvatar }) {
 }
 
 const stockState = (x) =>
-  x.stock === 0 ? "Out of stock" : x.stock <= x.threshold ? "Low stock" : "Available";
+  x.stock === 0
+    ? "Out of stock"
+    : x.stock <= x.threshold
+      ? "Low stock"
+      : "Available";
 
 function Shell({ user, onLogout, notify }) {
   const [page, setPage] = useState("dashboard");
-  const [menu, setMenu] = useState(initialMenu);
+  const [sidebarExpanded, setSidebarExpanded] = useState(false);
+  const [menu, setMenu] = useState([]);
   const [stock, setStock] = useState(initialStock);
   const [orders, setOrders] = useState([]);
   const [profileOpen, setProfileOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [readNotice, setReadNotice] = useState(false);
+  useEffect(() => {
+    let mounted = true;
+
+    const loadOrders = async () => {
+      try {
+        const savedOrders = await api("/orders");
+
+        if (mounted) {
+          setOrders(Array.isArray(savedOrders) ? savedOrders : []);
+        }
+      } catch (error) {
+        if (mounted) {
+          notify(error.message || "Unable to load saved orders.", "error");
+        }
+      }
+    };
+
+    const loadMenu = async () => {
+      try {
+        const menuRows = await api("/menu");
+
+        if (mounted) {
+          const mappedMenu = menuRows
+            .filter(
+              (item) =>
+                !item.name.toLowerCase().startsWith("automated test buldak "),
+            )
+            .map((item) => ({
+              id: Number(item.id),
+              name: item.name,
+              description: item.description || "",
+              price: Number(item.price || 0),
+              category: item.category_name || "Uncategorized",
+              status: item.is_available ? "Active" : "Inactive",
+              photo: item.image_url || "",
+            }));
+
+          setMenu(mappedMenu);
+        }
+      } catch (error) {
+        if (mounted) {
+          notify(error.message || "Unable to load menu products.", "error");
+        }
+      }
+    };
+
+    loadOrders();
+    loadMenu();
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
   const stockAlerts = stock.filter((x) => stockState(x) !== "Available");
   // Every placed order deducts its items from inventory and flags new low / out-of-stock items.
   const handleOrder = (o) => {
     setOrders((old) => [o, ...old]);
-    const used = {};
-    (o.cart || []).forEach((c) => {
-      const k = c.name.trim().toLowerCase();
-      used[k] = (used[k] || 0) + c.qty;
-    });
-    const alerts = [];
-    const next = stock.map((x) => {
-      const q = used[x.name.trim().toLowerCase()];
-      if (!q) return x;
-      const updated = { ...x, stock: Math.max(0, x.stock - q) };
-      const after = stockState(updated);
-      if (after !== stockState(x) && after !== "Available")
-        alerts.push(
-          `${x.name} is now ${after.toLowerCase()} (${updated.stock} ${x.unit} left).`,
-        );
-      return updated;
-    });
-    setStock(next);
-    if (alerts.length) {
-      setReadNotice(false);
-      alerts.forEach((m) => notify(m, "error"));
-    }
   };
   const avatarKey = `pj_avatar_${user.id || user.email || "user"}`;
   const [avatar, setAvatarState] = useState(() => {
@@ -2387,6 +4563,7 @@ function Shell({ user, onLogout, notify }) {
           { id: "menu", label: "Menu management", icon: "menu" },
           { id: "inventory", label: "Inventory", icon: "inventory" },
           { id: "sales", label: "Sales & history", icon: "sales" },
+          { id: "staff", label: "Staff management", icon: "users" },
         ]
       : [{ id: "sales", label: "Sales & history", icon: "sales" }]),
   ];
@@ -2397,12 +4574,13 @@ function Shell({ user, onLogout, notify }) {
   const initials = (user.fullName || "A").slice(0, 1).toUpperCase();
   return (
     <div className="pojang-app">
-      <aside className="sidebar">
+      <aside
+        className={`sidebar ${sidebarExpanded ? "expanded" : "collapsed"}`}
+      >
         <div className="brand">
           <img src="/img/logo.jpg" alt="Pojangmacha" />
           <div>
             <b>POJANGMACHA</b>
-            <small>AUTHENTIC KOREAN STREET FOOD</small>
           </div>
         </div>
         <nav className="workspace-nav" aria-label="Main navigation">
@@ -2410,7 +4588,10 @@ function Shell({ user, onLogout, notify }) {
             <button
               key={n.id}
               className={page === n.id ? "active" : ""}
-              onClick={() => setPage(n.id)}
+              onClick={() => {
+              setPage(n.id);
+              setSidebarExpanded(false);
+            }}
             >
               <Icon name={n.icon} />
               <span>{n.label}</span>
@@ -2418,8 +4599,29 @@ function Shell({ user, onLogout, notify }) {
           ))}
         </nav>
       </aside>
+      {sidebarExpanded && (
+        <button
+          type="button"
+          className="sidebar-backdrop"
+          aria-label="Close navigation"
+          onClick={() => setSidebarExpanded(false)}
+        />
+      )}
       <main className="app-main">
         <header className="app-topbar">
+          <button
+            type="button"
+            className="sidebar-topbar-toggle"
+            onClick={() => setSidebarExpanded((current) => !current)}
+            aria-label={sidebarExpanded ? "Hide navigation" : "Show navigation"}
+            title={sidebarExpanded ? "Hide navigation" : "Show navigation"}
+          >
+            <Icon
+              name={sidebarExpanded ? "panel-left-close" : "panel-left-open"}
+              size={20}
+            />
+          </button>
+
           <div className="breadcrumb">
             <span>Main store</span>
             <b>/</b>
@@ -2558,14 +4760,7 @@ function Shell({ user, onLogout, notify }) {
             </div>
           </div>
         </header>
-        {page === "dashboard" && (
-          <Dashboard
-            menu={menu}
-            orders={orders}
-            lowCount={stockAlerts.length}
-            setPage={setPage}
-          />
-        )}
+        {page === "dashboard" && <Dashboard setPage={setPage} />}
         {page === "order" && (
           <POSPage
             menu={menu}
@@ -2586,6 +4781,7 @@ function Shell({ user, onLogout, notify }) {
           <Inventory stock={stock} setStock={setStock} notify={notify} />
         )}
         {page === "sales" && <SalesHistory orders={orders} />}
+        {page === "staff" && isOwner && <StaffManagement notify={notify} />}
         {page === "account" && (
           <AccountDetails
             user={user}

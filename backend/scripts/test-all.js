@@ -29,8 +29,18 @@ let createdOrderId;
 
 const staffEmail = `test-staff-${suffix}@example.com`;
 const staffPassword = "StaffTest123!";
-const testDate = new Date().toISOString().slice(0, 10);
+const manilaDateParts = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Manila",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+}).formatToParts(new Date());
 
+const manilaDate = Object.fromEntries(
+  manilaDateParts.map(({ type, value }) => [type, value])
+);
+
+const testDate = `${manilaDate.year}-${manilaDate.month}-${manilaDate.day}`;
 async function request(path, options = {}, token) {
   const headers = {
     "Content-Type": "application/json",
@@ -628,7 +638,10 @@ async function main() {
             quantity: 1
           }
         ],
-        paymentMethod: "CASH"
+        paymentMethod: "CASH",
+        orderType: "DINE_IN",
+        tableNumber: "12",
+        orderNotes: "API test dine-in order"
       })
     }, staffToken);
 
@@ -636,6 +649,10 @@ async function main() {
 
     createdOrderId = r.data.id;
     assert.ok(createdOrderId);
+
+    assert.equal(r.data.order_type, "DINE_IN");
+    assert.equal(r.data.table_number, "12");
+    assert.equal(r.data.order_notes, "API test dine-in order");
 
     const stock = await pool.query(
       `SELECT stock_quantity
@@ -668,6 +685,26 @@ async function main() {
       String(result.rows[0].order_id),
       String(createdOrderId)
     );
+  });
+
+    // Additional test: Create a GCash order
+  await test("Create GCash order successfully", async () => {
+    const r = await request("/orders", {
+      method: "POST",
+      body: JSON.stringify({
+        items: [
+          {
+            menuItemId: Number(menuItemId),
+            quantity: 1
+          }
+        ],
+        paymentMethod: "GCASH",
+        orderType: "TAKE_OUT"
+      })
+    }, staffToken);
+
+    assert.equal(r.status, 201, JSON.stringify(r.data));
+    assert.ok(r.data.id);
   });
 
   // 31. Reject order when ingredient stock is insufficient
@@ -705,12 +742,21 @@ async function main() {
     assert.equal(Number(stock.rows[0].stock_quantity), 1);
   });
 
-  // 32. Retrieve orders
-  await test("Retrieve orders", async () => {
+    // 32. Retrieve orders
+  await test("Retrieve orders including dine-in details", async () => {
     const r = await request("/orders", {}, ownerToken);
 
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.ok(Array.isArray(r.data));
+
+    const dineInOrder = r.data.find(
+      (order) => String(order.id) === String(createdOrderId)
+    );
+
+    assert.ok(dineInOrder, "Created dine-in order was not found in history");
+    assert.equal(dineInOrder.order_type, "DINE_IN");
+    assert.equal(dineInOrder.table_number, "12");
+    assert.equal(dineInOrder.order_notes, "API test dine-in order");
   });
 
   // 33. Mark item unavailable
@@ -770,6 +816,10 @@ async function main() {
 
     assert.equal(r.status, 200, JSON.stringify(r.data));
     assert.ok("total_sales" in r.data);
+    assert.ok("cash_sales" in r.data);
+    assert.ok("gcash_sales" in r.data);
+    assert.ok(Number(r.data.cash_sales) > 0);
+    assert.ok(Number(r.data.gcash_sales) > 0);
     assert.ok(Array.isArray(r.data.items));
   });
 
