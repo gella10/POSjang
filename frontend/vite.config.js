@@ -1,4 +1,15 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
-// Port 5173 matches CLIENT_ORIGIN in your backend .env (CORS).
-export default defineConfig({ plugins: [react()], server: { port: 5173 } });
+
+export default defineConfig({
+  plugins: [react()],
+  server: {
+    port: 5173,
+  },
+  test: {
+    environment: "jsdom",
+    setupFiles: "./src/test/setup.js",
+    globals: true,
+    css: false,
+  },
+});
