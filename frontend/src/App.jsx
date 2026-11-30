@@ -4531,7 +4531,7 @@ function Shell({ user, onLogout, notify }) {
     };
   }, []);
 
-  const stockAlerts = stock.filter((x) => stockState(x) !== "Available");
+  const stockAlerts = [];
   // Every placed order deducts its items from inventory and flags new low / out-of-stock items.
   const handleOrder = (o) => {
     setOrders((old) => [o, ...old]);
