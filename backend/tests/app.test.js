@@ -30,10 +30,10 @@ test("B-T1: GET /api/health returns API status", async () => {
     const response = await fetch(`${baseUrl}/api/health`);
 
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), {
-      status: "ok",
-      service: "pojangmacha-api"
-    });
+      assert.deepEqual(await response.json(), {
+        status: "ok",
+        service: "pojangmacha-api-BROKEN"
+      });
   });
 });
 
