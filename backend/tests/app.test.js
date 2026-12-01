@@ -32,7 +32,7 @@ test("B-T1: GET /api/health returns API status", async () => {
     assert.equal(response.status, 200);
       assert.deepEqual(await response.json(), {
         status: "ok",
-        service: "pojangmacha-api-BROKEN"
+        service: "pojangmacha-api"
       });
   });
 });
